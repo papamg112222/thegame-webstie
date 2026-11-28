@@ -631,8 +631,12 @@
       peer: null,
       hostConn: null,       // Client -> Host connection
       clientConns: new Map(), // Host -> Clients connections (supports 20+ phones)
+      intentionalLeave: false,
+      reconnectTimer: null,
+      reconnecting: false,
+      wakeLock: null,
 
-      // Players Map: id -> { id, name, role, status, lat, lng, startLat, startLng, isBot, violation, lastSeen }
+      // Players Map: id -> { id, name, role, status, lat, lng, startLat, startLng, isBot, violation, lastSeen, connected }
       players: new Map(),
 
       // Match Runtime State
@@ -903,8 +907,19 @@
         startLng: state.myLng,
         isBot: false,
         violation: false,
+        connected: true,
         lastSeen: Date.now()
       });
+    }
+
+    // Request Screen Wake Lock (keeps phone awake while in lobby/game if supported)
+    async function requestScreenWakeLock() {
+      try {
+        if ('wakeLock' in navigator && !state.wakeLock) {
+          state.wakeLock = await navigator.wakeLock.request('screen');
+          state.wakeLock.addEventListener('release', () => { state.wakeLock = null; });
+        }
+      } catch (e) {}
     }
 
     // --- HOST ONLINE ROOM (20+ PHONES) ---
@@ -919,9 +934,11 @@
       const code = generateRoomCode();
       state.roomCode = code;
       state.mode = 'host';
+      state.intentionalLeave = false;
       state.players.clear();
       state.clientConns.clear();
       registerSelfInPlayers();
+      requestScreenWakeLock();
 
       showToast('Creating live room for 20+ phones...', 'info');
 
@@ -932,6 +949,17 @@
           showToast(`Room ${code} is LIVE! Share code with 20+ players.`, 'success');
         });
 
+        // Auto-reconnect host to PeerJS signaling server if host switches tabs/screens
+        state.peer.on('disconnected', () => {
+          if (!state.intentionalLeave && state.peer && !state.peer.destroyed) {
+            setTimeout(() => {
+              if (!state.intentionalLeave && state.peer && state.peer.disconnected && !state.peer.destroyed) {
+                try { state.peer.reconnect(); } catch (e) {}
+              }
+            }, 1500);
+          }
+        });
+
         state.peer.on('connection', (conn) => {
           conn.on('open', () => {
             state.clientConns.set(conn.peer, conn);
@@ -939,18 +967,24 @@
           conn.on('data', (msg) => handleHostMessage(conn, msg));
           conn.on('close', () => {
             state.clientConns.delete(conn.peer);
-            // Remove disconnected player if in lobby
-            if (!state.gameActive && conn.metadata && conn.metadata.playerId) {
-              state.players.delete(conn.metadata.playerId);
-              renderLobbyRoster();
-              broadcastStateToClients();
+            // Keep player in the lobby/game if they simply switched tabs or locked screen!
+            // Only mark them as temporarily away; they are only removed on explicit LEAVE.
+            if (conn.metadata && conn.metadata.playerId) {
+              const p = state.players.get(conn.metadata.playerId);
+              if (p) {
+                p.connected = false;
+                if (!state.gameActive) renderLobbyRoster();
+                broadcastStateToClients();
+              }
             }
           });
         });
 
         state.peer.on('error', (err) => {
           console.error('Peer host error:', err);
-          showToast('Connection error: ' + err.type + '. Try again or use Practice Mode.', 'danger');
+          if (err.type !== 'network' && err.type !== 'disconnected') {
+            showToast('Connection warning: ' + err.type, 'warning');
+          }
         });
       } catch (err) {
         showToast('Could not start Host peer.', 'danger');
@@ -973,42 +1007,121 @@
 
       state.roomCode = code;
       state.mode = 'client';
+      state.intentionalLeave = false;
       state.players.clear();
       registerSelfInPlayers();
+      requestScreenWakeLock();
 
       showToast(`Connecting to room ${code}...`, 'info');
 
       try {
         state.peer = new Peer();
         state.peer.on('open', () => {
-          const conn = state.peer.connect(PEER_PREFIX + code, {
-            reliable: true,
-            metadata: { playerId: state.myId }
-          });
-          state.hostConn = conn;
+          connectToHostPeer(true);
+        });
 
-          conn.on('open', () => {
-            sendToHost({
-              type: 'JOIN',
-              player: state.players.get(state.myId)
-            });
-            openLobbyRoomUI(code, 'PLAYER', false);
-            showToast(`Joined Room ${code}! Choose your side.`, 'success');
-          });
-
-          conn.on('data', (msg) => handleClientMessage(msg));
-          conn.on('close', () => {
-            showToast('Disconnected from Host.', 'danger');
-            leaveRoom();
-          });
+        // Auto-reconnect client to PeerJS signaling server after switching tabs/screens
+        state.peer.on('disconnected', () => {
+          if (!state.intentionalLeave && state.peer && !state.peer.destroyed) {
+            try { state.peer.reconnect(); } catch (e) {}
+            scheduleHostReconnect();
+          }
         });
 
         state.peer.on('error', (err) => {
-          showToast('Room not found or offline (' + err.type + ').', 'danger');
+          console.warn('Peer client error:', err.type);
+          if (!state.intentionalLeave && state.mode === 'client') {
+            scheduleHostReconnect();
+          }
         });
       } catch (err) {
         showToast('Failed to join room.', 'danger');
       }
+    }
+
+    // Connects (or silently reconnects) a client to the Host without kicking them out
+    function connectToHostPeer(isFirstJoin = false) {
+      if (state.intentionalLeave || state.mode !== 'client' || !state.peer || state.peer.destroyed) return;
+      if (state.hostConn && state.hostConn.open) return;
+
+      if (state.peer.disconnected) {
+        try { state.peer.reconnect(); } catch (e) {}
+      }
+
+      try {
+        const conn = state.peer.connect(PEER_PREFIX + state.roomCode, {
+          reliable: true,
+          metadata: { playerId: state.myId }
+        });
+        state.hostConn = conn;
+
+        conn.on('open', () => {
+          state.reconnecting = false;
+          if (state.reconnectTimer) {
+            clearTimeout(state.reconnectTimer);
+            state.reconnectTimer = null;
+          }
+
+          const me = state.players.get(state.myId) || {
+            id: state.myId,
+            name: state.myName,
+            role: state.myRole,
+            status: state.myStatus,
+            lat: state.myLat,
+            lng: state.myLng,
+            startLat: state.myLat,
+            startLng: state.myLng,
+            isBot: false,
+            violation: false,
+            connected: true,
+            lastSeen: Date.now()
+          };
+          me.connected = true;
+
+          sendToHost({ type: 'JOIN', player: me });
+
+          if (isFirstJoin) {
+            openLobbyRoomUI(state.roomCode, 'PLAYER', false);
+            showToast(`Joined Room ${state.roomCode}! Choose your side.`, 'success');
+          } else {
+            showToast('Reconnected to room!', 'success', 2000);
+          }
+        });
+
+        conn.on('data', (msg) => handleClientMessage(msg));
+
+        // Do NOT kick player out on tab switch or brief disconnect — auto-reconnect instead!
+        conn.on('close', () => {
+          if (state.intentionalLeave) return;
+          scheduleHostReconnect();
+        });
+
+        conn.on('error', () => {
+          if (state.intentionalLeave) return;
+          scheduleHostReconnect();
+        });
+      } catch (e) {
+        scheduleHostReconnect();
+      }
+    }
+
+    function scheduleHostReconnect() {
+      if (state.intentionalLeave || state.mode !== 'client') return;
+      if (state.reconnectTimer) return;
+
+      if (!state.reconnecting) {
+        state.reconnecting = true;
+        if (document.visibilityState === 'visible') {
+          showToast('Connection paused — reconnecting to lobby...', 'warning', 2500);
+        }
+      }
+
+      state.reconnectTimer = setTimeout(() => {
+        state.reconnectTimer = null;
+        if (!state.intentionalLeave && state.mode === 'client' && (!state.hostConn || !state.hostConn.open)) {
+          connectToHostPeer(false);
+        }
+      }, 2500);
     }
 
     function sendToHost(payload) {
@@ -1037,10 +1150,30 @@
 
       if (msg.type === 'JOIN' && msg.player) {
         conn.metadata = { playerId: msg.player.id };
-        state.players.set(msg.player.id, msg.player);
-        showToast(`${msg.player.name} joined the lobby!`, 'info', 2000);
+        const existing = state.players.get(msg.player.id);
+        if (existing) {
+          // Player returned from switching tabs/screens — restore their live session seamlessly
+          existing.connected = true;
+          existing.lat = msg.player.lat;
+          existing.lng = msg.player.lng;
+          existing.lastSeen = Date.now();
+          if (!state.gameActive) existing.role = msg.player.role;
+        } else {
+          msg.player.connected = true;
+          state.players.set(msg.player.id, msg.player);
+          showToast(`${msg.player.name} joined the lobby!`, 'info', 2000);
+        }
         renderLobbyRoster();
         broadcastStateToClients();
+      } else if (msg.type === 'LEAVE') {
+        // Player explicitly tapped the Leave button
+        const p = state.players.get(msg.id);
+        if (p) {
+          state.players.delete(msg.id);
+          showToast(`${p.name} left the lobby.`, 'info', 2000);
+          renderLobbyRoster();
+          broadcastStateToClients();
+        }
       } else if (msg.type === 'SWITCH_ROLE') {
         const p = state.players.get(msg.id);
         if (p && !state.gameActive) {
@@ -1189,6 +1322,18 @@
     }
 
     function leaveRoom() {
+      state.intentionalLeave = true;
+      state.reconnecting = false;
+      if (state.reconnectTimer) {
+        clearTimeout(state.reconnectTimer);
+        state.reconnectTimer = null;
+      }
+
+      // Notify host explicitly so the player is cleanly removed from the roster
+      if (state.mode === 'client') {
+        sendToHost({ type: 'LEAVE', id: state.myId });
+      }
+
       if (state.peer) {
         try { state.peer.destroy(); } catch (e) {}
         state.peer = null;
@@ -1269,6 +1414,7 @@
             <span class="text-xs font-bold truncate ${isMe ? 'text-white' : 'text-slate-300'}">
               ${escapeHtml(p.name)} ${isMe ? '(You)' : ''}
             </span>
+            ${p.connected === false ? '<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 shrink-0">Away</span>' : ''}
           </div>
           <span class="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
             p.role === 'hunter' ? 'bg-red-500/20 text-red-400' : 'bg-cyan-500/20 text-cyan-400'
@@ -2116,6 +2262,25 @@
       document.querySelectorAll('.joy-btn').forEach(btn => {
         btn.addEventListener('click', () => moveSimulatedPosition(btn.dataset.dir));
       });
+
+      // Automatically recover connection when returning from another tab or unlocking phone screen
+      const handleTabReturn = () => {
+        if (document.visibilityState !== 'visible' || state.intentionalLeave) return;
+        requestScreenWakeLock();
+
+        if (state.peer && state.peer.disconnected && !state.peer.destroyed) {
+          try { state.peer.reconnect(); } catch (e) {}
+        }
+
+        if (state.mode === 'client' && (!state.hostConn || !state.hostConn.open)) {
+          connectToHostPeer(false);
+        } else if (state.mode === 'host') {
+          broadcastStateToClients();
+        }
+      };
+
+      document.addEventListener('visibilitychange', handleTabReturn);
+      window.addEventListener('online', handleTabReturn);
     });
   </script>
 </body>
