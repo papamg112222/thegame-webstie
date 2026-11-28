@@ -1,0 +1,2070 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>MANHUNT GPS — Tactical 20+ Player Real-World Game</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Leaflet CSS & JS for Real-World Tactical GPS Map -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <!-- PeerJS for Real-Time 20+ Phone Multiplayer Rooms -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+
+  <!-- Tone.js for Synthesized Tactical Alerts & Radar Pings -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+
+  <!-- Google Font: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
+
+  <style>
+    :root {
+      --hunter-red: #ef4444;
+      --runner-cyan: #06b6d4;
+      --escape-amber: #f59e0b;
+      --bg-obsidian: #090d16;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: var(--bg-obsidian);
+      color: #f8fafc;
+      margin: 0;
+      padding: 0;
+      overflow-x: hidden;
+      user-select: none;
+    }
+
+    .font-mono-tech {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    /* Full dynamic viewport height for mobile browsers */
+    .app-shell {
+      height: 100dvh;
+      width: 100vw;
+      overflow: hidden;
+      position: relative;
+    }
+
+    /* Leaflet dark tactical overrides */
+    .leaflet-container {
+      background: #0b1120 !important;
+      font-family: 'Inter', sans-serif;
+    }
+
+    .leaflet-control-attribution {
+      background: rgba(9, 13, 22, 0.7) !important;
+      color: #64748b !important;
+      font-size: 9px !important;
+      border-radius: 6px 0 0 0;
+    }
+
+    .leaflet-control-attribution a {
+      color: #94a3b8 !important;
+    }
+
+    /* Pulsing animations for map markers & alerts */
+    @keyframes pulse-ring {
+      0% { transform: scale(0.7); opacity: 0.9; }
+      100% { transform: scale(2.4); opacity: 0; }
+    }
+
+    @keyframes radar-flash {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+      50% { box-shadow: 0 0 35px 8px rgba(239, 68, 68, 0.9); }
+    }
+
+    @keyframes escape-glow {
+      0%, 100% { border-color: rgba(245, 158, 11, 0.9); box-shadow: 0 0 20px rgba(245, 158, 11, 0.4); }
+      50% { border-color: rgba(239, 68, 68, 1); box-shadow: 0 0 32px rgba(239, 68, 68, 0.7); }
+    }
+
+    .marker-pulse {
+      position: absolute;
+      inset: 0;
+      border-radius: 9999px;
+      animation: pulse-ring 1.8s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+    }
+
+    .alert-strobe {
+      animation: radar-flash 0.7s infinite;
+    }
+
+    .escape-border {
+      animation: escape-glow 1s infinite;
+    }
+
+    /* Custom sleek scrollbars */
+    .custom-scroll::-webkit-scrollbar {
+      width: 5px;
+    }
+    .custom-scroll::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.4);
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: rgba(100, 116, 139, 0.5);
+      border-radius: 999px;
+    }
+
+    /* Glassmorphism panels */
+    .glass-panel {
+      background: rgba(15, 23, 42, 0.82);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+    }
+
+    /* Game button tactile depth */
+    .btn-tactical {
+      transition: transform 0.12s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+    }
+    .btn-tactical:active {
+      transform: scale(0.96);
+    }
+  </style>
+</head>
+<body class="bg-[#090d16] text-slate-100 antialiased">
+
+  <div id="app" class="app-shell flex flex-col">
+
+    <!-- ========================================================= -->
+    <!-- TOAST / NOTIFICATION CONTAINER (Replaces alert())          -->
+    <!-- ========================================================= -->
+    <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-[9999] w-[92%] max-w-md flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- ========================================================= -->
+    <!-- SCREEN 1: GPS LOCATION PERMISSION GATE                     -->
+    <!-- ========================================================= -->
+    <section id="screen-gps" class="flex-1 flex flex-col items-center justify-center p-5 relative overflow-y-auto custom-scroll">
+      <!-- Ambient Background Glow -->
+      <div class="absolute inset-0 overflow-hidden pointer-events-none">
+        <div class="absolute -top-24 -left-24 w-72 h-72 bg-red-600/20 rounded-full blur-3xl"></div>
+        <div class="absolute -bottom-24 -right-24 w-72 h-72 bg-cyan-500/20 rounded-full blur-3xl"></div>
+      </div>
+
+      <div class="glass-panel rounded-3xl p-6 sm:p-8 w-full max-w-md relative z-10 shadow-2xl border border-slate-700/60">
+        <!-- Tactical Radar Icon -->
+        <div class="flex justify-center mb-5">
+          <div class="relative w-20 h-20 rounded-2xl bg-gradient-to-br from-red-500/20 to-cyan-500/20 border border-slate-600/50 flex items-center justify-center shadow-lg">
+            <div class="absolute inset-0 rounded-2xl border border-cyan-400/40 animate-ping opacity-30"></div>
+            <svg class="w-10 h-10 text-cyan-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 21a9 9 0 100-18 9 9 0 000 18z" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 15a3 3 0 100-6 3 3 0 000 6z" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v3m0 12v3M3 12h3m12 0h3" />
+            </svg>
+          </div>
+        </div>
+
+        <div class="text-center mb-6">
+          <span class="inline-block px-3 py-1 rounded-full text-[11px] font-bold tracking-widest uppercase bg-red-500/15 text-red-400 border border-red-500/30 mb-2">
+            20+ Phone Real-World Game
+          </span>
+          <h1 class="text-3xl sm:text-4xl font-black tracking-tight text-white">
+            MANHUNT <span class="text-red-500">GPS</span>
+          </h1>
+          <p class="text-slate-400 text-sm mt-2 leading-relaxed">
+            This app requires live access to your phone's GPS location to track Hunters, ping Runners, and enforce the 5-minute Head Start zone.
+          </p>
+        </div>
+
+        <!-- Quick Rules Preview -->
+        <div class="bg-slate-900/70 rounded-2xl p-4 mb-6 border border-slate-800 space-y-2 text-xs text-slate-300">
+          <div class="flex items-center gap-2.5">
+            <span class="w-2 h-2 rounded-full bg-red-500 shrink-0"></span>
+            <span><strong class="text-white">0–5 min:</strong> Hunters stay in 1 spot (moving triggers phone alert!)</span>
+          </div>
+          <div class="flex items-center gap-2.5">
+            <span class="w-2 h-2 rounded-full bg-cyan-400 shrink-0"></span>
+            <span><strong class="text-white">Rounds 1–3 (5–19m):</strong> Every 1 min, Runners show for 5s → 10s → 15s</span>
+          </div>
+          <div class="flex items-center gap-2.5">
+            <span class="w-2 h-2 rounded-full bg-amber-400 shrink-0"></span>
+            <span><strong class="text-white">Last 1 min (19–20m):</strong> ESCAPE! Location is ALWAYS ON</span>
+          </div>
+        </div>
+
+        <!-- GPS Status Feedback -->
+        <div id="gps-status-box" class="hidden mb-4 p-3 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-center text-cyan-300 font-medium">
+          Requesting GPS satellite lock...
+        </div>
+
+        <!-- Primary Action: Request Real Phone GPS -->
+        <div class="space-y-3">
+          <button id="btn-enable-gps" class="btn-tactical w-full py-3.5 px-5 rounded-2xl font-bold text-base bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white shadow-lg shadow-cyan-500/25 flex items-center justify-center gap-2">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+            Allow Phone Location & Enter
+          </button>
+
+          <!-- Fallback: Simulated GPS for Desktop/Testing -->
+          <button id="btn-sim-gps" class="btn-tactical w-full py-3 px-5 rounded-2xl font-semibold text-sm bg-slate-800/90 hover:bg-slate-700 text-slate-300 border border-slate-700 flex items-center justify-center gap-2">
+            <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+            </svg>
+            Use Simulated GPS (Indoor / Test Mode)
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========================================================= -->
+    <!-- SCREEN 2: MODE SELECT & MULTIPLAYER LOBBY (20+ PHONES)     -->
+    <!-- ========================================================= -->
+    <section id="screen-lobby" class="hidden flex-1 flex flex-col overflow-hidden relative">
+      <!-- Top Bar -->
+      <header class="px-4 py-3.5 glass-panel border-b border-slate-800 flex items-center justify-between shrink-0 z-20">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-red-500/20 border border-red-500/40 flex items-center justify-center">
+            <span class="text-lg">🎯</span>
+          </div>
+          <div>
+            <h2 class="font-black text-base leading-none tracking-tight">MANHUNT <span class="text-red-500">GPS</span></h2>
+            <p id="lobby-gps-pill" class="text-[11px] text-emerald-400 font-medium mt-0.5 flex items-center gap-1">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+              GPS Locked
+            </p>
+          </div>
+        </div>
+        <button id="btn-sound-toggle-lobby" class="btn-tactical p-2.5 rounded-xl bg-slate-800/90 border border-slate-700 text-slate-300" title="Toggle Sound">
+          🔊
+        </button>
+      </header>
+
+      <!-- Scrollable Lobby Body -->
+      <div class="flex-1 overflow-y-auto custom-scroll p-4 pb-28 max-w-2xl w-full mx-auto space-y-4">
+
+        <!-- STEP A: Name & Connection Setup (Shown before joining/creating room) -->
+        <div id="lobby-connect-panel" class="space-y-4">
+          <div class="glass-panel rounded-2xl p-4 space-y-3">
+            <label class="block text-xs font-bold uppercase tracking-wider text-slate-400">Your Callsign / Name</label>
+            <input id="input-player-name" type="text" maxlength="16" placeholder="e.g. Ghost01"
+              class="w-full px-4 py-3 rounded-xl bg-slate-900/90 border border-slate-700 text-white font-semibold focus:outline-none focus:border-cyan-500 transition" />
+          </div>
+
+          <!-- 3 Play Options -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <!-- Host Online Room -->
+            <button id="btn-host-room" class="btn-tactical glass-panel rounded-2xl p-4 text-left hover:border-red-500/60 border border-slate-700/70 group">
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-2xl">📡</span>
+                <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-red-500/20 text-red-400">20+ Phones</span>
+              </div>
+              <h3 class="font-bold text-white text-base">Host Live Room</h3>
+              <p class="text-xs text-slate-400 mt-1">Create a room code so 20+ friends can join on their phones.</p>
+            </button>
+
+            <!-- Join Online Room -->
+            <div class="glass-panel rounded-2xl p-4 border border-slate-700/70 flex flex-col justify-between">
+              <div>
+                <div class="flex items-center justify-between mb-2">
+                  <span class="text-2xl">🔗</span>
+                  <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-400">Multiplayer</span>
+                </div>
+                <h3 class="font-bold text-white text-base">Join Room Code</h3>
+              </div>
+              <div class="flex gap-2 mt-3">
+                <input id="input-room-code" type="text" maxlength="6" placeholder="CODE"
+                  class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-center font-mono-tech font-bold uppercase tracking-widest text-white focus:outline-none focus:border-cyan-500" />
+                <button id="btn-join-room" class="btn-tactical px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 font-bold text-sm text-white shrink-0">
+                  Join
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Instant 24-Player Demo Mode -->
+          <button id="btn-demo-mode" class="btn-tactical w-full rounded-2xl p-4 bg-gradient-to-r from-indigo-600/30 via-purple-600/30 to-cyan-600/30 border border-indigo-400/40 hover:border-indigo-400 text-left flex items-center justify-between gap-4 shadow-lg">
+            <div>
+              <div class="flex items-center gap-2 mb-1">
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-indigo-500 text-white">Instant Play</span>
+                <span class="text-xs font-semibold text-indigo-300">24 Players (You + 23 Bots)</span>
+              </div>
+              <h3 class="font-extrabold text-white text-base">Launch 24-Player Practice Lobby</h3>
+              <p class="text-xs text-slate-300 mt-0.5">Test switching sides, 5-min hunter lock alert, radar pings & 1-min escape immediately.</p>
+            </div>
+            <span class="text-2xl shrink-0">🚀</span>
+          </button>
+        </div>
+
+        <!-- STEP B: Active Pre-Game Lobby Room (Choose Sides & Start) -->
+        <div id="lobby-room-panel" class="hidden space-y-4">
+          <!-- Room Code Banner -->
+          <div class="glass-panel rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 border border-cyan-500/30">
+            <div>
+              <span class="text-[10px] font-bold uppercase tracking-widest text-slate-400">Room Code (Share with 20+ Phones)</span>
+              <div class="flex items-center gap-2 mt-0.5">
+                <span id="display-room-code" class="font-mono-tech text-2xl font-black tracking-widest text-cyan-400">-----</span>
+                <span id="display-room-badge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">HOST</span>
+              </div>
+            </div>
+            <div class="flex items-center gap-2">
+              <button id="btn-copy-code" class="btn-tactical px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-white flex items-center gap-1.5">
+                📋 Copy Code
+              </button>
+              <button id="btn-leave-room" class="btn-tactical px-3 py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-xs font-bold text-red-400">
+                Leave
+              </button>
+            </div>
+          </div>
+
+          <!-- CHOOSE / SWITCH SIDE BEFORE STARTING -->
+          <div class="glass-panel rounded-2xl p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300">Choose Your Side (Switch Anytime Before Start)</h3>
+              <span id="your-role-badge" class="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300">RUNNER</span>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+              <!-- Pick Hunter -->
+              <button id="btn-choose-hunter" class="btn-tactical rounded-2xl p-4 border-2 border-slate-700 bg-slate-900/70 flex flex-col items-center text-center gap-1.5 transition">
+                <span class="text-3xl">🔴</span>
+                <span class="font-black text-base text-white">HUNTER</span>
+                <span class="text-[11px] text-slate-400 leading-tight">Stay locked 5m, then hunt via radar pings</span>
+              </button>
+
+              <!-- Pick Runner -->
+              <button id="btn-choose-runner" class="btn-tactical rounded-2xl p-4 border-2 border-cyan-500 bg-cyan-500/15 flex flex-col items-center text-center gap-1.5 transition">
+                <span class="text-3xl">🏃</span>
+                <span class="font-black text-base text-white">RUNNER</span>
+                <span class="text-[11px] text-slate-300 leading-tight">Hide for 20m & survive the 1m escape!</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Connected Players Roster (Supports 20+ Phones) -->
+          <div class="glass-panel rounded-2xl p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <div>
+                <h3 class="font-bold text-sm text-white">Connected Players (<span id="roster-total-count">0</span>)</h3>
+                <p class="text-[11px] text-slate-400">
+                  <span class="text-red-400 font-bold"><span id="roster-hunter-count">0</span> Hunters</span> •
+                  <span class="text-cyan-400 font-bold"><span id="roster-runner-count">0</span> Runners</span>
+                </p>
+              </div>
+              <button id="btn-add-bot" class="hidden btn-tactical px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-indigo-300">
+                + Add Bot
+              </button>
+            </div>
+
+            <div id="lobby-player-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-64 overflow-y-auto custom-scroll pr-1">
+              <!-- Player cards injected by JS -->
+            </div>
+          </div>
+
+          <!-- Match Timeline Overview -->
+          <div class="glass-panel rounded-2xl p-4">
+            <h4 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2.5">20-Minute Match Schedule</h4>
+            <div class="grid grid-cols-5 gap-1.5 text-center text-[10px]">
+              <div class="p-2 rounded-xl bg-red-500/15 border border-red-500/30">
+                <div class="font-bold text-red-400">0–5m</div>
+                <div class="text-slate-300 mt-0.5">Hunter Lock</div>
+              </div>
+              <div class="p-2 rounded-xl bg-slate-800/80 border border-slate-700">
+                <div class="font-bold text-cyan-400">5–10m</div>
+                <div class="text-slate-300 mt-0.5">R1: 5s/min</div>
+              </div>
+              <div class="p-2 rounded-xl bg-slate-800/80 border border-slate-700">
+                <div class="font-bold text-cyan-400">10–15m</div>
+                <div class="text-slate-300 mt-0.5">R2: 10s/min</div>
+              </div>
+              <div class="p-2 rounded-xl bg-slate-800/80 border border-slate-700">
+                <div class="font-bold text-cyan-400">15–19m</div>
+                <div class="text-slate-300 mt-0.5">R3: 15s/min</div>
+              </div>
+              <div class="p-2 rounded-xl bg-amber-500/20 border border-amber-500/40">
+                <div class="font-bold text-amber-400">19–20m</div>
+                <div class="text-slate-200 mt-0.5">ESCAPE ON</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Fixed Bottom Start Button (Visible when in Lobby Room) -->
+      <div id="lobby-footer" class="hidden fixed bottom-0 left-0 right-0 p-4 glass-panel border-t border-slate-800 z-30">
+        <div class="max-w-2xl mx-auto">
+          <button id="btn-start-game" class="btn-tactical w-full py-4 rounded-2xl font-black text-base tracking-wide uppercase bg-gradient-to-r from-red-600 via-rose-600 to-amber-500 hover:from-red-500 hover:to-amber-400 text-white shadow-xl shadow-red-600/30">
+            🚀 START 20-MINUTE MANHUNT
+          </button>
+          <p id="waiting-for-host-msg" class="hidden text-center text-sm font-semibold text-cyan-400 py-2">
+            ⏳ Waiting for Host to start the game... (You can switch sides above)
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========================================================= -->
+    <!-- SCREEN 3: ACTIVE GAME HUD + LIVE TACTICAL GPS MAP          -->
+    <!-- ========================================================= -->
+    <section id="screen-game" class="hidden flex-1 relative overflow-hidden">
+
+      <!-- Fullscreen Leaflet Map Container -->
+      <div id="map" class="absolute inset-0 z-0"></div>
+
+      <!-- HUNTER EARLY-START VIOLATION FULLSCREEN STROBE BANNER -->
+      <div id="hunter-violation-overlay" class="hidden fixed inset-x-3 top-24 z-[1000] rounded-2xl bg-red-600/95 border-2 border-white p-4 shadow-2xl alert-strobe text-center">
+        <div class="text-2xl font-black tracking-tight text-white flex items-center justify-center gap-2">
+          🚨 STAY IN PLACE! 🚨
+        </div>
+        <p class="text-xs sm:text-sm font-bold text-red-100 mt-1">
+          Hunter Head Start (5 min) is active! You moved <span id="violation-dist">0</span>m from your starting point. Return immediately!
+        </p>
+      </div>
+
+      <!-- TOP FLOATING TACTICAL HUD -->
+      <div class="absolute top-3 left-3 right-3 z-[500] pointer-events-none flex flex-col gap-2 max-w-2xl mx-auto">
+        <!-- Main Timer & Phase Card -->
+        <div id="hud-main-card" class="pointer-events-auto glass-panel rounded-2xl p-3 shadow-2xl border border-slate-700/80 flex items-center justify-between gap-2">
+          <!-- Role Pill + Alive Count -->
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div id="hud-role-icon" class="w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center text-xl shrink-0">
+              🏃
+            </div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5">
+                <span id="hud-phase-label" class="text-[11px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-red-500/20 text-red-400 truncate">
+                  HEAD START
+                </span>
+              </div>
+              <div class="text-xs text-slate-300 font-semibold mt-0.5 truncate">
+                <span id="hud-runners-left" class="text-cyan-400 font-bold">0</span> Runners Left
+              </div>
+            </div>
+          </div>
+
+          <!-- Big Match Countdown Clock -->
+          <div class="text-right shrink-0">
+            <div id="hud-clock" class="font-mono-tech text-2xl sm:text-3xl font-black tracking-tight text-white leading-none">
+              20:00
+            </div>
+            <div id="hud-elapsed" class="font-mono-tech text-[10px] text-slate-400 font-semibold mt-0.5">
+              ELAPSED 00:00
+            </div>
+          </div>
+        </div>
+
+        <!-- Radar Ping Status Strip -->
+        <div id="hud-radar-bar" class="pointer-events-auto glass-panel rounded-xl px-3.5 py-2 border border-slate-700/70 flex items-center justify-between gap-3">
+          <div class="flex items-center gap-2 min-w-0">
+            <span id="radar-dot" class="w-2.5 h-2.5 rounded-full bg-slate-500 shrink-0"></span>
+            <span id="radar-status-text" class="text-xs font-bold text-slate-200 truncate">
+              Hunters locked in start zone (5:00)
+            </span>
+          </div>
+          <span id="radar-countdown-pill" class="font-mono-tech text-xs font-extrabold px-2 py-0.5 rounded-md bg-slate-800 text-cyan-300 shrink-0">
+            LOCKED
+          </span>
+        </div>
+
+        <!-- Demo-Only Speed & Movement Test Controls -->
+        <div id="demo-controls-bar" class="hidden pointer-events-auto flex flex-wrap items-center justify-between gap-2">
+          <div class="glass-panel rounded-xl px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] font-bold">
+            <span class="text-slate-400">Sim Speed:</span>
+            <button data-speed="1" class="speed-btn px-2 py-0.5 rounded-lg bg-cyan-600 text-white">1x</button>
+            <button data-speed="10" class="speed-btn px-2 py-0.5 rounded-lg bg-slate-800 text-slate-300">10x</button>
+            <button data-speed="30" class="speed-btn px-2 py-0.5 rounded-lg bg-slate-800 text-slate-300">30x</button>
+          </div>
+
+          <button id="btn-sim-move-toggle" class="btn-tactical glass-panel rounded-xl px-3 py-1.5 text-[11px] font-bold text-amber-300 border border-amber-500/40">
+            🕹️ Walk Joystick
+          </button>
+        </div>
+      </div>
+
+      <!-- SIMULATED GPS WALKING D-PAD (For testing Hunter movement alert or walking indoors) -->
+      <div id="sim-joystick-panel" class="hidden fixed bottom-24 right-3 z-[600] glass-panel rounded-2xl p-2.5 border border-amber-500/40 shadow-2xl">
+        <div class="text-[10px] font-bold text-center text-amber-300 mb-1.5">MOVE GPS (+10m)</div>
+        <div class="grid grid-cols-3 gap-1 w-28">
+          <div></div>
+          <button data-dir="N" class="joy-btn btn-tactical h-9 rounded-lg bg-slate-800 hover:bg-slate-700 font-bold text-sm">⬆️</button>
+          <div></div>
+          <button data-dir="W" class="joy-btn btn-tactical h-9 rounded-lg bg-slate-800 hover:bg-slate-700 font-bold text-sm">⬅️</button>
+          <button data-dir="HOME" class="joy-btn btn-tactical h-9 rounded-lg bg-amber-600/40 hover:bg-amber-600/60 font-bold text-[10px]" title="Return to start">🏠</button>
+          <button data-dir="E" class="joy-btn btn-tactical h-9 rounded-lg bg-slate-800 hover:bg-slate-700 font-bold text-sm">➡️</button>
+          <div></div>
+          <button data-dir="S" class="joy-btn btn-tactical h-9 rounded-lg bg-slate-800 hover:bg-slate-700 font-bold text-sm">⬇️</button>
+          <div></div>
+        </div>
+      </div>
+
+      <!-- BOTTOM FLOATING ACTION DOCK -->
+      <div class="fixed bottom-4 left-3 right-3 z-[500] max-w-2xl mx-auto">
+        <div class="glass-panel rounded-2xl p-2 border border-slate-700/80 shadow-2xl flex items-center justify-between gap-2">
+          <!-- Recenter GPS -->
+          <button id="btn-recenter" class="btn-tactical flex-1 py-2.5 px-3 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-xs font-bold text-slate-200 flex flex-col items-center gap-0.5">
+            <span class="text-base">📍</span>
+            <span>Center</span>
+          </button>
+
+          <!-- Open Player List Drawer -->
+          <button id="btn-open-roster" class="btn-tactical flex-1 py-2.5 px-3 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-xs font-bold text-slate-200 flex flex-col items-center gap-0.5">
+            <span class="text-base">👥</span>
+            <span>Players</span>
+          </button>
+
+          <!-- Runner: I Got Caught / Hunter: Tag Nearby -->
+          <button id="btn-action-tag" class="btn-tactical flex-[1.4] py-2.5 px-3 rounded-xl bg-red-600 hover:bg-red-500 text-xs font-extrabold text-white shadow-lg shadow-red-600/25 flex flex-col items-center gap-0.5">
+            <span class="text-base" id="action-tag-icon">✋</span>
+            <span id="action-tag-text">I Got Caught</span>
+          </button>
+
+          <!-- Mute/Unmute Sound -->
+          <button id="btn-sound-toggle-game" class="btn-tactical flex-1 py-2.5 px-3 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-xs font-bold text-slate-200 flex flex-col items-center gap-0.5">
+            <span class="text-base" id="sound-icon-game">🔊</span>
+            <span>Audio</span>
+          </button>
+
+          <!-- End / Exit Game -->
+          <button id="btn-exit-game" class="btn-tactical py-2.5 px-3 rounded-xl bg-slate-800/90 hover:bg-red-900/60 text-xs font-bold text-red-400 flex flex-col items-center gap-0.5">
+            <span class="text-base">✖</span>
+            <span>Exit</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- SLIDE-UP IN-GAME ROSTER DRAWER -->
+      <div id="game-roster-drawer" class="hidden fixed inset-0 z-[1200] bg-black/60 backdrop-blur-sm flex items-end justify-center">
+        <div class="glass-panel w-full max-w-xl rounded-t-3xl p-5 max-h-[75dvh] flex flex-col border-t border-slate-600">
+          <div class="flex items-center justify-between mb-3">
+            <div>
+              <h3 class="font-black text-lg text-white">Live Players (<span id="drawer-player-count">0</span>)</h3>
+              <p class="text-xs text-slate-400">Real-time status of all phones in this match</p>
+            </div>
+            <button id="btn-close-roster" class="btn-tactical w-9 h-9 rounded-xl bg-slate-800 text-slate-300 font-bold">✕</button>
+          </div>
+          <div id="drawer-player-list" class="flex-1 overflow-y-auto custom-scroll space-y-2 pr-1">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========================================================= -->
+    <!-- CUSTOM CONFIRMATION / ENDGAME MODAL (No alert/confirm)     -->
+    <!-- ========================================================= -->
+    <div id="custom-modal" class="hidden fixed inset-0 z-[2000] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+      <div class="glass-panel rounded-3xl p-6 w-full max-w-sm border border-slate-600 shadow-2xl text-center space-y-4">
+        <div id="modal-icon" class="text-4xl">⚠️</div>
+        <h3 id="modal-title" class="text-xl font-black text-white">Confirm Action</h3>
+        <p id="modal-body" class="text-sm text-slate-300 leading-relaxed"></p>
+        <div id="modal-buttons" class="flex gap-3 pt-2">
+          <!-- Buttons injected dynamically -->
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- APPLICATION LOGIC                                         -->
+  <!-- ========================================================= -->
+  <script>
+    /**
+     * MANHUNT GPS — Complete Real-World Tactical Game Engine
+     * -------------------------------------------------------
+     * Timeline (20 Minutes = 1200 seconds):
+     * - 00:00 - 05:00 (0 - 300s): HEAD START. Hunters MUST stay within 15m of start point.
+     *                             Moving triggers phone siren, strobe alert & broadcast!
+     * - 05:00 - 10:00 (300 - 600s): ROUND 1. Every 60s, Runners visible for 5 seconds.
+     * - 10:00 - 15:00 (600 - 900s): ROUND 2. Every 60s, Runners visible for 10 seconds.
+     * - 15:00 - 19:00 (900 - 1140s): ROUND 3. Every 60s, Runners visible for 15 seconds.
+     * - 19:00 - 20:00 (1140 - 1200s): FINAL ESCAPE (Last 1 min). Location ALWAYS ON!
+     */
+
+    // =========================================================
+    // 1. CONSTANTS & CONFIGURATION
+    // =========================================================
+    const TOTAL_GAME_SECONDS = 20 * 60; // 1200 seconds (20 minutes)
+    const HEAD_START_END = 5 * 60;      // 300s (5 min)
+    const ROUND_1_END = 10 * 60;        // 600s (10 min)
+    const ROUND_2_END = 15 * 60;        // 900s (15 min)
+    const ROUND_3_END = 19 * 60;        // 1140s (19 min)
+    const HUNTER_LOCK_RADIUS_M = 15;    // 15 meters allowed GPS jitter during 5-min lock
+    const TAG_PROXIMITY_M = 20;         // Distance for Hunter to tap-tag a Runner
+    const PEER_PREFIX = 'MANHUNTGPS2026_';
+
+    // Default fallback coordinates (central park area if GPS is simulated)
+    const DEFAULT_LAT = 13.7308;
+    const DEFAULT_LNG = 100.5414;
+
+    // =========================================================
+    // 2. APPLICATION STATE
+    // =========================================================
+    const state = {
+      screen: 'gps', // 'gps' | 'lobby' | 'game'
+      soundEnabled: true,
+      audioInitialized: false,
+
+      // GPS State
+      gpsMode: 'none', // 'live' | 'sim'
+      watchId: null,
+      myLat: DEFAULT_LAT,
+      myLng: DEFAULT_LNG,
+      myAccuracy: 10,
+
+      // Multiplayer & Room State
+      mode: 'none', // 'host' | 'client' | 'demo'
+      roomCode: '',
+      myId: 'P_' + Math.random().toString(36).substring(2, 9).toUpperCase(),
+      myName: 'Player_' + Math.floor(100 + Math.random() * 900),
+      myRole: 'runner', // 'hunter' | 'runner'
+      myStatus: 'alive', // 'alive' | 'caught'
+
+      // PeerJS references
+      peer: null,
+      hostConn: null,       // Client -> Host connection
+      clientConns: new Map(), // Host -> Clients connections (supports 20+ phones)
+
+      // Players Map: id -> { id, name, role, status, lat, lng, startLat, startLng, isBot, violation, lastSeen }
+      players: new Map(),
+
+      // Match Runtime State
+      gameActive: false,
+      elapsedSeconds: 0,
+      simSpeed: 1, // 1x in real multiplayer; 1x/10x/30x in demo mode
+      currentPhase: 'headstart', // 'headstart' | 'round1' | 'round2' | 'round3' | 'escape' | 'ended'
+      pingActive: false,
+      pingRemaining: 0,
+      nextPingIn: 0,
+      lastPhaseNotified: '',
+      lastPingMinuteNotified: -1,
+      hunterViolationActive: false,
+      lastViolationAlertTime: 0,
+
+      // Map Objects
+      map: null,
+      markers: new Map(),
+      lockCircle: null,
+      accuracyCircle: null,
+      gameLoopInterval: null,
+      lastTickTime: 0
+    };
+
+    // =========================================================
+    // 3. AUDIO ENGINE (Tone.js Synthesized Effects)
+    // =========================================================
+    let synthPing = null;
+    let synthAlert = null;
+    let synthPhase = null;
+
+    function initAudio() {
+      if (state.audioInitialized) return;
+      try {
+        Tone.start();
+        synthPing = new Tone.Synth({
+          oscillator: { type: 'sine' },
+          envelope: { attack: 0.01, decay: 0.25, sustain: 0.05, release: 0.4 }
+        }).toDestination();
+
+        synthAlert = new Tone.Synth({
+          oscillator: { type: 'sawtooth' },
+          envelope: { attack: 0.01, decay: 0.15, sustain: 0.2, release: 0.2 }
+        }).toDestination();
+        synthAlert.volume.value = -6;
+
+        synthPhase = new Tone.PolySynth(Tone.Synth).toDestination();
+        synthPhase.volume.value = -8;
+
+        state.audioInitialized = true;
+      } catch (err) {
+        console.warn('Audio init skipped:', err);
+      }
+    }
+
+    function playRadarPingSound() {
+      if (!state.soundEnabled || !state.audioInitialized || !synthPing) return;
+      try {
+        const now = Tone.now();
+        synthPing.triggerAttackRelease('C6', '16n', now);
+        synthPing.triggerAttackRelease('G6', '8n', now + 0.12);
+        vibratePhone([120, 60, 120]);
+      } catch (e) {}
+    }
+
+    function playHunterViolationAlarm() {
+      if (!state.soundEnabled || !state.audioInitialized || !synthAlert) return;
+      try {
+        const now = Tone.now();
+        synthAlert.triggerAttackRelease('A5', '16n', now);
+        synthAlert.triggerAttackRelease('E5', '16n', now + 0.14);
+        synthAlert.triggerAttackRelease('A5', '16n', now + 0.28);
+        vibratePhone([250, 100, 250, 100, 250]);
+      } catch (e) {}
+    }
+
+    function playPhaseChangeSound(isEscape = false) {
+      if (!state.soundEnabled || !state.audioInitialized || !synthPhase) return;
+      try {
+        const now = Tone.now();
+        if (isEscape) {
+          synthPhase.triggerAttackRelease(['C5', 'G5', 'C6'], '4n', now);
+          synthPhase.triggerAttackRelease(['D5', 'A5', 'D6'], '2n', now + 0.25);
+          vibratePhone([400, 100, 400]);
+        } else {
+          synthPhase.triggerAttackRelease(['E5', 'B5'], '8n', now);
+          synthPhase.triggerAttackRelease(['G5', 'D6'], '4n', now + 0.15);
+          vibratePhone([200]);
+        }
+      } catch (e) {}
+    }
+
+    function vibratePhone(pattern) {
+      try {
+        if (navigator.vibrate) navigator.vibrate(pattern);
+      } catch (e) {}
+    }
+
+    // =========================================================
+    // 4. UI UTILITIES (Toasts & Custom Modal — No alert/confirm)
+    // =========================================================
+    function showToast(message, type = 'info', duration = 3500) {
+      const container = document.getElementById('toast-container');
+      const colors = {
+        info: 'bg-slate-800/95 border-cyan-500/50 text-cyan-100',
+        success: 'bg-emerald-900/95 border-emerald-400/60 text-emerald-100',
+        warning: 'bg-amber-900/95 border-amber-400/60 text-amber-100',
+        danger: 'bg-red-900/95 border-red-400 text-white'
+      };
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto px-4 py-3 rounded-2xl border shadow-xl text-xs sm:text-sm font-bold text-center backdrop-blur-md transition-all duration-300 ${colors[type] || colors.info}`;
+      el.textContent = message;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transform = 'translateY(-8px)';
+        setTimeout(() => el.remove(), 300);
+      }, duration);
+    }
+
+    function showModal({ icon = '⚠️', title, body, buttons = [] }) {
+      const modal = document.getElementById('custom-modal');
+      document.getElementById('modal-icon').textContent = icon;
+      document.getElementById('modal-title').textContent = title;
+      document.getElementById('modal-body').textContent = body;
+
+      const btnContainer = document.getElementById('modal-buttons');
+      btnContainer.innerHTML = '';
+      buttons.forEach(b => {
+        const btn = document.createElement('button');
+        btn.className = `btn-tactical flex-1 py-3 px-4 rounded-xl font-bold text-sm ${b.className || 'bg-slate-700 text-white'}`;
+        btn.textContent = b.label;
+        btn.onclick = () => {
+          modal.classList.add('hidden');
+          if (b.onClick) b.onClick();
+        };
+        btnContainer.appendChild(btn);
+      });
+
+      modal.classList.remove('hidden');
+    }
+
+    function switchScreen(screenName) {
+      state.screen = screenName;
+      document.getElementById('screen-gps').classList.toggle('hidden', screenName !== 'gps');
+      document.getElementById('screen-lobby').classList.toggle('hidden', screenName !== 'lobby');
+      document.getElementById('screen-game').classList.toggle('hidden', screenName !== 'game');
+
+      if (screenName === 'game') {
+        setTimeout(() => {
+          if (state.map) state.map.invalidateSize();
+        }, 120);
+      }
+    }
+
+    // =========================================================
+    // 5. GEOLOCATION TRACKING & DISTANCE MATH (Haversine)
+    // =========================================================
+    function getDistanceMeters(lat1, lon1, lat2, lon2) {
+      const R = 6371000; // Earth radius in meters
+      const toRad = deg => (deg * Math.PI) / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function startLiveGPS() {
+      initAudio();
+      const statusBox = document.getElementById('gps-status-box');
+      statusBox.classList.remove('hidden');
+      statusBox.textContent = '📡 Acquiring live GPS coordinates from your phone...';
+
+      if (!navigator.geolocation) {
+        statusBox.textContent = 'GPS not supported on this browser. Switching to Simulated GPS...';
+        setTimeout(() => startSimulatedGPS(), 1200);
+        return;
+      }
+
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          state.gpsMode = 'live';
+          state.myLat = pos.coords.latitude;
+          state.myLng = pos.coords.longitude;
+          state.myAccuracy = Math.round(pos.coords.accuracy || 10);
+
+          // Start continuous high-accuracy tracking
+          state.watchId = navigator.geolocation.watchPosition(
+            (update) => {
+              state.myLat = update.coords.latitude;
+              state.myLng = update.coords.longitude;
+              state.myAccuracy = Math.round(update.coords.accuracy || 10);
+              onMyLocationUpdated();
+            },
+            (err) => console.warn('GPS watch warning:', err.message),
+            { enableHighAccuracy: true, maximumAge: 2000, timeout: 10000 }
+          );
+
+          enterLobbyAfterGPS(`Live GPS Locked (±${state.myAccuracy}m)`);
+        },
+        (err) => {
+          statusBox.innerHTML = `<span class="text-amber-400">Location access denied or unavailable (${err.message}).</span><br>Tap "Use Simulated GPS" below to continue.`;
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+      );
+    }
+
+    function startSimulatedGPS() {
+      initAudio();
+      state.gpsMode = 'sim';
+      state.myLat = DEFAULT_LAT;
+      state.myLng = DEFAULT_LNG;
+      state.myAccuracy = 5;
+      enterLobbyAfterGPS('Simulated GPS Active (Test Mode)');
+    }
+
+    function enterLobbyAfterGPS(label) {
+      document.getElementById('lobby-gps-pill').innerHTML =
+        `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> ${label}`;
+      document.getElementById('input-player-name').value = state.myName;
+      switchScreen('lobby');
+      showToast('GPS Ready! Choose a mode to play.', 'success');
+    }
+
+    function onMyLocationUpdated() {
+      const me = state.players.get(state.myId);
+      if (me) {
+        me.lat = state.myLat;
+        me.lng = state.myLng;
+        me.lastSeen = Date.now();
+        checkHunterEarlyMovement(me);
+        if (state.mode === 'client') sendToHost({ type: 'LOC_UPDATE', id: state.myId, lat: state.myLat, lng: state.myLng, violation: me.violation });
+        if (state.mode === 'host') broadcastStateToClients();
+      }
+      if (state.gameActive) updateMapMarkers();
+    }
+
+    // =========================================================
+    // 6. MULTIPLAYER NETWORKING (PeerJS for 20+ Phones + Demo)
+    // =========================================================
+    function generateRoomCode() {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let code = '';
+      for (let i = 0; i < 5; i++) code += chars[Math.floor(Math.random() * chars.length)];
+      return code;
+    }
+
+    function readPlayerName() {
+      const val = document.getElementById('input-player-name').value.trim();
+      state.myName = val || ('Agent_' + Math.floor(10 + Math.random() * 89));
+    }
+
+    function registerSelfInPlayers() {
+      state.players.set(state.myId, {
+        id: state.myId,
+        name: state.myName,
+        role: state.myRole,
+        status: 'alive',
+        lat: state.myLat,
+        lng: state.myLng,
+        startLat: state.myLat,
+        startLng: state.myLng,
+        isBot: false,
+        violation: false,
+        lastSeen: Date.now()
+      });
+    }
+
+    // --- HOST ONLINE ROOM (20+ PHONES) ---
+    function hostOnlineRoom() {
+      initAudio();
+      readPlayerName();
+      if (typeof Peer === 'undefined') {
+        showToast('Network library failed to load. Use 24-Player Practice Lobby.', 'danger');
+        return;
+      }
+
+      const code = generateRoomCode();
+      state.roomCode = code;
+      state.mode = 'host';
+      state.players.clear();
+      state.clientConns.clear();
+      registerSelfInPlayers();
+
+      showToast('Creating live room for 20+ phones...', 'info');
+
+      try {
+        state.peer = new Peer(PEER_PREFIX + code);
+        state.peer.on('open', () => {
+          openLobbyRoomUI(code, 'HOST', false);
+          showToast(`Room ${code} is LIVE! Share code with 20+ players.`, 'success');
+        });
+
+        state.peer.on('connection', (conn) => {
+          conn.on('open', () => {
+            state.clientConns.set(conn.peer, conn);
+          });
+          conn.on('data', (msg) => handleHostMessage(conn, msg));
+          conn.on('close', () => {
+            state.clientConns.delete(conn.peer);
+            // Remove disconnected player if in lobby
+            if (!state.gameActive && conn.metadata && conn.metadata.playerId) {
+              state.players.delete(conn.metadata.playerId);
+              renderLobbyRoster();
+              broadcastStateToClients();
+            }
+          });
+        });
+
+        state.peer.on('error', (err) => {
+          console.error('Peer host error:', err);
+          showToast('Connection error: ' + err.type + '. Try again or use Practice Mode.', 'danger');
+        });
+      } catch (err) {
+        showToast('Could not start Host peer.', 'danger');
+      }
+    }
+
+    // --- JOIN ONLINE ROOM ---
+    function joinOnlineRoom() {
+      initAudio();
+      readPlayerName();
+      const code = document.getElementById('input-room-code').value.trim().toUpperCase();
+      if (code.length < 4) {
+        showToast('Enter a valid Room Code first.', 'warning');
+        return;
+      }
+      if (typeof Peer === 'undefined') {
+        showToast('Network library unavailable.', 'danger');
+        return;
+      }
+
+      state.roomCode = code;
+      state.mode = 'client';
+      state.players.clear();
+      registerSelfInPlayers();
+
+      showToast(`Connecting to room ${code}...`, 'info');
+
+      try {
+        state.peer = new Peer();
+        state.peer.on('open', () => {
+          const conn = state.peer.connect(PEER_PREFIX + code, {
+            reliable: true,
+            metadata: { playerId: state.myId }
+          });
+          state.hostConn = conn;
+
+          conn.on('open', () => {
+            sendToHost({
+              type: 'JOIN',
+              player: state.players.get(state.myId)
+            });
+            openLobbyRoomUI(code, 'PLAYER', false);
+            showToast(`Joined Room ${code}! Choose your side.`, 'success');
+          });
+
+          conn.on('data', (msg) => handleClientMessage(msg));
+          conn.on('close', () => {
+            showToast('Disconnected from Host.', 'danger');
+            leaveRoom();
+          });
+        });
+
+        state.peer.on('error', (err) => {
+          showToast('Room not found or offline (' + err.type + ').', 'danger');
+        });
+      } catch (err) {
+        showToast('Failed to join room.', 'danger');
+      }
+    }
+
+    function sendToHost(payload) {
+      if (state.hostConn && state.hostConn.open) {
+        try { state.hostConn.send(payload); } catch (e) {}
+      }
+    }
+
+    function broadcastStateToClients() {
+      if (state.mode !== 'host') return;
+      const packet = {
+        type: 'SYNC',
+        gameActive: state.gameActive,
+        elapsedSeconds: state.elapsedSeconds,
+        players: Array.from(state.players.values())
+      };
+      state.clientConns.forEach((conn) => {
+        if (conn.open) {
+          try { conn.send(packet); } catch (e) {}
+        }
+      });
+    }
+
+    function handleHostMessage(conn, msg) {
+      if (!msg || !msg.type) return;
+
+      if (msg.type === 'JOIN' && msg.player) {
+        conn.metadata = { playerId: msg.player.id };
+        state.players.set(msg.player.id, msg.player);
+        showToast(`${msg.player.name} joined the lobby!`, 'info', 2000);
+        renderLobbyRoster();
+        broadcastStateToClients();
+      } else if (msg.type === 'SWITCH_ROLE') {
+        const p = state.players.get(msg.id);
+        if (p && !state.gameActive) {
+          p.role = msg.role;
+          renderLobbyRoster();
+          broadcastStateToClients();
+        }
+      } else if (msg.type === 'LOC_UPDATE') {
+        const p = state.players.get(msg.id);
+        if (p) {
+          p.lat = msg.lat;
+          p.lng = msg.lng;
+          p.violation = !!msg.violation;
+          p.lastSeen = Date.now();
+          if (p.violation && state.currentPhase === 'headstart') {
+            showToast(`🚨 ALERT: Hunter ${p.name} moved during Head Start!`, 'danger', 3000);
+          }
+          broadcastStateToClients();
+          if (state.gameActive) updateMapMarkers();
+        }
+      } else if (msg.type === 'CAUGHT') {
+        const p = state.players.get(msg.id);
+        if (p && p.status !== 'caught') {
+          p.status = 'caught';
+          showToast(`🎯 ${p.name} was CAUGHT!`, 'warning');
+          broadcastStateToClients();
+          checkWinConditions();
+          updateHUD();
+        }
+      }
+    }
+
+    function handleClientMessage(msg) {
+      if (!msg || !msg.type) return;
+      if (msg.type === 'SYNC') {
+        const wasActive = state.gameActive;
+        state.elapsedSeconds = msg.elapsedSeconds;
+
+        state.players.clear();
+        msg.players.forEach(p => state.players.set(p.id, p));
+
+        const me = state.players.get(state.myId);
+        if (me) {
+          state.myRole = me.role;
+          state.myStatus = me.status;
+        }
+
+        if (!wasActive && msg.gameActive) {
+          beginMatchLocally();
+        } else if (wasActive && !msg.gameActive) {
+          stopMatchLocally();
+        }
+
+        if (!state.gameActive) {
+          renderLobbyRoster();
+        } else {
+          evaluateMatchPhase();
+          updateHUD();
+          updateMapMarkers();
+        }
+      }
+    }
+
+    // --- 24-PLAYER PRACTICE / DEMO MODE (20+ PHONES SIMULATOR) ---
+    function launchDemoLobby() {
+      initAudio();
+      readPlayerName();
+      state.mode = 'demo';
+      state.roomCode = 'DEMO24';
+      state.players.clear();
+      registerSelfInPlayers();
+
+      // Spawn 23 AI Players (Total = 24 players!) -> 4 Hunters + 19 Runners + You
+      const botNames = [
+        'Viper', 'Shadow', 'Falcon', 'Nova', 'Ghost', 'Rex', 'Kira', 'Blaze',
+        'Echo', 'Titan', 'Sable', 'Orion', 'Pulse', 'Drift', 'Lynx', 'Storm',
+        'Frost', 'Apex', 'Nyx', 'Volt', 'Cobra', 'Hawk', 'Raven'
+      ];
+
+      botNames.forEach((name, idx) => {
+        const isHunter = idx < 4;
+        const offsetLat = (Math.random() - 0.5) * 0.0004;
+        const offsetLng = (Math.random() - 0.5) * 0.0004;
+        const id = 'BOT_' + (idx + 1);
+        state.players.set(id, {
+          id,
+          name: `${name} [AI]`,
+          role: isHunter ? 'hunter' : 'runner',
+          status: 'alive',
+          lat: state.myLat + offsetLat,
+          lng: state.myLng + offsetLng,
+          startLat: state.myLat + offsetLat,
+          startLng: state.myLng + offsetLng,
+          heading: Math.random() * Math.PI * 2,
+          isBot: true,
+          violation: false,
+          lastSeen: Date.now()
+        });
+      });
+
+      openLobbyRoomUI('DEMO24', '24-PLAYER SIM', true);
+      showToast('24-Player Lobby Ready! Switch sides or Start.', 'success');
+    }
+
+    function addExtraBot() {
+      const count = state.players.size + 1;
+      const id = 'BOT_' + count + '_' + Math.floor(Math.random() * 99);
+      const offsetLat = (Math.random() - 0.5) * 0.0005;
+      const offsetLng = (Math.random() - 0.5) * 0.0005;
+      state.players.set(id, {
+        id,
+        name: `Phone_${count} [AI]`,
+        role: Math.random() < 0.2 ? 'hunter' : 'runner',
+        status: 'alive',
+        lat: state.myLat + offsetLat,
+        lng: state.myLng + offsetLng,
+        startLat: state.myLat + offsetLat,
+        startLng: state.myLng + offsetLng,
+        heading: Math.random() * Math.PI * 2,
+        isBot: true,
+        violation: false,
+        lastSeen: Date.now()
+      });
+      renderLobbyRoster();
+      showToast(`Added Phone_${count} (Total: ${state.players.size} players)`, 'info', 1800);
+    }
+
+    // =========================================================
+    // 7. LOBBY UI & SIDE SWITCHING
+    // =========================================================
+    function openLobbyRoomUI(code, badgeText, isDemo) {
+      document.getElementById('lobby-connect-panel').classList.add('hidden');
+      document.getElementById('lobby-room-panel').classList.remove('hidden');
+      document.getElementById('lobby-footer').classList.remove('hidden');
+
+      document.getElementById('display-room-code').textContent = code;
+      document.getElementById('display-room-badge').textContent = badgeText;
+      document.getElementById('btn-add-bot').classList.toggle('hidden', !isDemo);
+
+      const canStart = (state.mode === 'host' || state.mode === 'demo');
+      document.getElementById('btn-start-game').classList.toggle('hidden', !canStart);
+      document.getElementById('waiting-for-host-msg').classList.toggle('hidden', canStart);
+
+      updateRoleSelectionButtons();
+      renderLobbyRoster();
+    }
+
+    function leaveRoom() {
+      if (state.peer) {
+        try { state.peer.destroy(); } catch (e) {}
+        state.peer = null;
+      }
+      state.hostConn = null;
+      state.clientConns.clear();
+      state.players.clear();
+      state.mode = 'none';
+
+      document.getElementById('lobby-connect-panel').classList.remove('hidden');
+      document.getElementById('lobby-room-panel').classList.add('hidden');
+      document.getElementById('lobby-footer').classList.add('hidden');
+    }
+
+    function chooseRole(newRole) {
+      if (state.gameActive) return;
+      state.myRole = newRole;
+      const me = state.players.get(state.myId);
+      if (me) me.role = newRole;
+
+      updateRoleSelectionButtons();
+      renderLobbyRoster();
+
+      if (state.mode === 'client') {
+        sendToHost({ type: 'SWITCH_ROLE', id: state.myId, role: newRole });
+      } else if (state.mode === 'host') {
+        broadcastStateToClients();
+      }
+      showToast(`Switched side to ${newRole.toUpperCase()}!`, newRole === 'hunter' ? 'danger' : 'info', 1800);
+    }
+
+    function updateRoleSelectionButtons() {
+      const btnH = document.getElementById('btn-choose-hunter');
+      const btnR = document.getElementById('btn-choose-runner');
+      const badge = document.getElementById('your-role-badge');
+
+      if (state.myRole === 'hunter') {
+        btnH.className = 'btn-tactical rounded-2xl p-4 border-2 border-red-500 bg-red-500/20 flex flex-col items-center text-center gap-1.5 shadow-lg shadow-red-500/20';
+        btnR.className = 'btn-tactical rounded-2xl p-4 border-2 border-slate-700 bg-slate-900/70 flex flex-col items-center text-center gap-1.5 opacity-75';
+        badge.className = 'text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-red-500/25 text-red-400';
+        badge.textContent = 'HUNTER';
+      } else {
+        btnR.className = 'btn-tactical rounded-2xl p-4 border-2 border-cyan-500 bg-cyan-500/20 flex flex-col items-center text-center gap-1.5 shadow-lg shadow-cyan-500/20';
+        btnH.className = 'btn-tactical rounded-2xl p-4 border-2 border-slate-700 bg-slate-900/70 flex flex-col items-center text-center gap-1.5 opacity-75';
+        badge.className = 'text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-cyan-500/25 text-cyan-300';
+        badge.textContent = 'RUNNER';
+      }
+    }
+
+    function renderLobbyRoster() {
+      const list = document.getElementById('lobby-player-list');
+      list.innerHTML = '';
+
+      let hunters = 0;
+      let runners = 0;
+
+      // Sort: Me first, then Hunters, then Runners
+      const sorted = Array.from(state.players.values()).sort((a, b) => {
+        if (a.id === state.myId) return -1;
+        if (b.id === state.myId) return 1;
+        if (a.role !== b.role) return a.role === 'hunter' ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+
+      sorted.forEach(p => {
+        if (p.role === 'hunter') hunters++;
+        else runners++;
+
+        const isMe = p.id === state.myId;
+        const card = document.createElement('div');
+        card.className = `flex items-center justify-between px-3 py-2 rounded-xl border ${
+          isMe ? 'bg-slate-800/90 border-cyan-500/50' : 'bg-slate-900/70 border-slate-800'
+        }`;
+
+        card.innerHTML = `
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="text-sm">${p.role === 'hunter' ? '🔴' : '🏃'}</span>
+            <span class="text-xs font-bold truncate ${isMe ? 'text-white' : 'text-slate-300'}">
+              ${escapeHtml(p.name)} ${isMe ? '(You)' : ''}
+            </span>
+          </div>
+          <span class="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
+            p.role === 'hunter' ? 'bg-red-500/20 text-red-400' : 'bg-cyan-500/20 text-cyan-400'
+          }">${p.role}</span>
+        `;
+        list.appendChild(card);
+      });
+
+      document.getElementById('roster-total-count').textContent = state.players.size;
+      document.getElementById('roster-hunter-count').textContent = hunters;
+      document.getElementById('roster-runner-count').textContent = runners;
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, s => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[s]));
+    }
+
+    // =========================================================
+    // 8. MATCH ENGINE: TIMELINE, ROUNDS, PINGS & HUNTER LOCK
+    // =========================================================
+    function startMatch() {
+      initAudio();
+
+      // Validate at least 1 hunter and 1 runner
+      let hCount = 0, rCount = 0;
+      state.players.forEach(p => {
+        if (p.role === 'hunter') hCount++;
+        else rCount++;
+      });
+
+      if (hCount === 0 || rCount === 0) {
+        showToast('Need at least 1 Hunter and 1 Runner to start!', 'warning');
+        return;
+      }
+
+      // Reset all players & anchor Hunter starting coordinates for the 5-minute lock
+      state.players.forEach(p => {
+        p.status = 'alive';
+        p.violation = false;
+        p.startLat = p.lat;
+        p.startLng = p.lng;
+      });
+
+      state.elapsedSeconds = 0;
+      state.simSpeed = 1;
+      state.gameActive = true;
+
+      if (state.mode === 'host') broadcastStateToClients();
+      beginMatchLocally();
+    }
+
+    function beginMatchLocally() {
+      state.gameActive = true;
+      state.lastPhaseNotified = '';
+      state.lastPingMinuteNotified = -1;
+      state.hunterViolationActive = false;
+
+      // Configure Demo / Sim controls visibility
+      const isDemo = (state.mode === 'demo' || state.gpsMode === 'sim');
+      document.getElementById('demo-controls-bar').classList.toggle('hidden', !isDemo);
+      document.getElementById('sim-joystick-panel').classList.add('hidden');
+      updateSpeedButtonsUI();
+
+      // Configure Action Button based on role
+      const tagIcon = document.getElementById('action-tag-icon');
+      const tagText = document.getElementById('action-tag-text');
+      const tagBtn = document.getElementById('btn-action-tag');
+      if (state.myRole === 'hunter') {
+        tagIcon.textContent = '🎯';
+        tagText.textContent = 'Tag Runner';
+        tagBtn.className = 'btn-tactical flex-[1.4] py-2.5 px-3 rounded-xl bg-red-600 hover:bg-red-500 text-xs font-extrabold text-white shadow-lg shadow-red-600/25 flex flex-col items-center gap-0.5';
+      } else {
+        tagIcon.textContent = '✋';
+        tagText.textContent = 'I Got Caught';
+        tagBtn.className = 'btn-tactical flex-[1.4] py-2.5 px-3 rounded-xl bg-amber-600 hover:bg-amber-500 text-xs font-extrabold text-white shadow-lg shadow-amber-600/25 flex flex-col items-center gap-0.5';
+      }
+
+      switchScreen('game');
+      initLeafletMap();
+      evaluateMatchPhase();
+      updateHUD();
+      updateMapMarkers();
+
+      playPhaseChangeSound(false);
+      showToast('MANHUNT STARTED! Hunters stay locked for 5 minutes!', 'danger', 4500);
+
+      // Start Game Loop (Host & Demo drive the clock; Client syncs from Host)
+      if (state.gameLoopInterval) clearInterval(state.gameLoopInterval);
+      state.lastTickTime = performance.now();
+      state.gameLoopInterval = setInterval(gameTick, 500);
+    }
+
+    function stopMatchLocally() {
+      state.gameActive = false;
+      if (state.gameLoopInterval) {
+        clearInterval(state.gameLoopInterval);
+        state.gameLoopInterval = null;
+      }
+      document.getElementById('hunter-violation-overlay').classList.add('hidden');
+      switchScreen('lobby');
+      renderLobbyRoster();
+    }
+
+    function gameTick() {
+      if (!state.gameActive) return;
+
+      const now = performance.now();
+      const dtReal = (now - state.lastTickTime) / 1000;
+      state.lastTickTime = now;
+
+      // Advance match clock if Host or Demo
+      if (state.mode === 'host' || state.mode === 'demo') {
+        const dtSim = dtReal * (state.mode === 'demo' ? state.simSpeed : 1);
+        state.elapsedSeconds = Math.min(TOTAL_GAME_SECONDS, state.elapsedSeconds + dtSim);
+
+        if (state.mode === 'demo') {
+          simulateBotsMovement(dtSim);
+        }
+
+        const me = state.players.get(state.myId);
+        if (me) checkHunterEarlyMovement(me);
+
+        if (state.mode === 'host') broadcastStateToClients();
+      } else {
+        // Client still checks own Hunter lock locally
+        const me = state.players.get(state.myId);
+        if (me) checkHunterEarlyMovement(me);
+      }
+
+      evaluateMatchPhase();
+      updateHUD();
+      updateMapMarkers();
+
+      if (state.elapsedSeconds >= TOTAL_GAME_SECONDS) {
+        finishMatch('runners', 'TIME UP (20:00)! Runners survived the Final Escape!');
+      } else {
+        checkWinConditions();
+      }
+    }
+
+    /**
+     * Evaluates the exact 20-minute rulebook:
+     * - 0–5 min (0–300s): Head Start (Hunters locked in 1 place)
+     * - 5–10 min (300–600s): Round 1 (Every 1 min -> 5s reveal)
+     * - 10–15 min (600–900s): Round 2 (Every 1 min -> 10s reveal)
+     * - 15–19 min (900–1140s): Round 3 (Every 1 min -> 15s reveal)
+     * - 19–20 min (1140–1200s): Final Escape (ALWAYS ON!)
+     */
+    function evaluateMatchPhase() {
+      const t = state.elapsedSeconds;
+      let phase = 'headstart';
+      let pingDuration = 0;
+
+      if (t < HEAD_START_END) {
+        phase = 'headstart';
+        pingDuration = 0;
+      } else if (t < ROUND_1_END) {
+        phase = 'round1';
+        pingDuration = 5;
+      } else if (t < ROUND_2_END) {
+        phase = 'round2';
+        pingDuration = 10;
+      } else if (t < ROUND_3_END) {
+        phase = 'round3';
+        pingDuration = 15;
+      } else {
+        phase = 'escape';
+        pingDuration = 60; // Always on for the last 1 minute
+      }
+
+      state.currentPhase = phase;
+
+      // Phase transition alerts
+      if (state.lastPhaseNotified !== phase) {
+        state.lastPhaseNotified = phase;
+        if (phase === 'round1') {
+          playPhaseChangeSound(false);
+          showToast('🔥 5 MIN UP! HUNTERS RELEASED! Round 1: 5s radar ping every 1 min.', 'danger', 5000);
+          document.getElementById('hunter-violation-overlay').classList.add('hidden');
+        } else if (phase === 'round2') {
+          playPhaseChangeSound(false);
+          showToast('⚡ ROUND 2 (10m): Radar reveal increased to 10s every minute!', 'warning', 4500);
+        } else if (phase === 'round3') {
+          playPhaseChangeSound(false);
+          showToast('🚨 ROUND 3 (15m): Radar reveal increased to 15s every minute!', 'warning', 4500);
+        } else if (phase === 'escape') {
+          playPhaseChangeSound(true);
+          showToast('🏃‍♂️ FINAL MINUTE ESCAPE! DON\'T GET TOUCHED! Locations ALWAYS ON!', 'danger', 6000);
+        }
+      }
+
+      // Compute Radar Ping Active Window
+      if (phase === 'headstart') {
+        state.pingActive = false;
+        state.pingRemaining = 0;
+        state.nextPingIn = Math.ceil(HEAD_START_END - t);
+      } else if (phase === 'escape') {
+        state.pingActive = true;
+        state.pingRemaining = Math.ceil(TOTAL_GAME_SECONDS - t);
+        state.nextPingIn = 0;
+      } else {
+        // Inside Rounds 1, 2, or 3: trigger at the start of every 1-minute mark
+        const secInMinute = t % 60;
+        const currentMinuteIndex = Math.floor(t / 60);
+
+        if (secInMinute < pingDuration) {
+          state.pingActive = true;
+          state.pingRemaining = Math.ceil(pingDuration - secInMinute);
+          state.nextPingIn = 0;
+
+          if (state.lastPingMinuteNotified !== currentMinuteIndex) {
+            state.lastPingMinuteNotified = currentMinuteIndex;
+            playRadarPingSound();
+            if (state.myRole === 'hunter') {
+              showToast(`📡 RADAR PING! Runners visible for ${pingDuration}s!`, 'danger', 2500);
+            } else {
+              showToast(`⚠️ YOU ARE PINGED! Hunters see you for ${pingDuration}s!`, 'warning', 2500);
+            }
+          }
+        } else {
+          state.pingActive = false;
+          state.pingRemaining = 0;
+          state.nextPingIn = Math.ceil(60 - secInMinute);
+        }
+      }
+    }
+
+    /**
+     * Enforces the rule: "the hunter will stay in one place in 5 min;
+     * if hunter start first phone will alert"
+     */
+    function checkHunterEarlyMovement(me) {
+      const overlay = document.getElementById('hunter-violation-overlay');
+      if (!state.gameActive || state.currentPhase !== 'headstart' || me.role !== 'hunter') {
+        me.violation = false;
+        state.hunterViolationActive = false;
+        overlay.classList.add('hidden');
+        return;
+      }
+
+      const dist = getDistanceMeters(me.startLat, me.startLng, me.lat, me.lng);
+      if (dist > HUNTER_LOCK_RADIUS_M) {
+        me.violation = true;
+        state.hunterViolationActive = true;
+        document.getElementById('violation-dist').textContent = Math.round(dist);
+        overlay.classList.remove('hidden');
+
+        // Repeat phone alert sound & vibration every 2.2 seconds until back in zone
+        const now = Date.now();
+        if (now - state.lastViolationAlertTime > 2200) {
+          state.lastViolationAlertTime = now;
+          playHunterViolationAlarm();
+        }
+      } else {
+        me.violation = false;
+        state.hunterViolationActive = false;
+        overlay.classList.add('hidden');
+      }
+    }
+
+    // =========================================================
+    // 9. AI BOT MOVEMENT (FOR 24-PLAYER PRACTICE MODE)
+    // =========================================================
+    function simulateBotsMovement(dtSim) {
+      // Roughly ~1.8m/sec walking/jogging speed in degrees
+      const stepDeg = (dtSim * 2.2) / 111111;
+
+      state.players.forEach(p => {
+        if (!p.isBot || p.status === 'caught') return;
+
+        // Hunters stay in one place during the first 5 minutes!
+        if (p.role === 'hunter' && state.currentPhase === 'headstart') {
+          return;
+        }
+
+        if (p.role === 'runner') {
+          // Runners scatter away from center & wander
+          p.heading += (Math.random() - 0.5) * 0.6;
+          p.lat += Math.cos(p.heading) * stepDeg;
+          p.lng += Math.sin(p.heading) * stepDeg;
+
+          // Keep bots within ~350m play area around user
+          const distFromOrigin = getDistanceMeters(state.myLat, state.myLng, p.lat, p.lng);
+          if (distFromOrigin > 350) {
+            p.heading = Math.atan2(state.myLng - p.lng, state.myLat - p.lat);
+          }
+        } else if (p.role === 'hunter') {
+          // Hunters chase nearest alive runner when ping is active, otherwise patrol
+          let target = null;
+          let minD = Infinity;
+          if (state.pingActive) {
+            state.players.forEach(other => {
+              if (other.role === 'runner' && other.status === 'alive') {
+                const d = getDistanceMeters(p.lat, p.lng, other.lat, other.lng);
+                if (d < minD) { minD = d; target = other; }
+              }
+            });
+          }
+
+          if (target) {
+            p.heading = Math.atan2(target.lng - p.lng, target.lat - p.lat);
+            // If bot hunter gets within 12m of a bot runner, catch them!
+            if (target.isBot && minD < 12) {
+              target.status = 'caught';
+              showToast(`🎯 ${p.name} caught ${target.name}!`, 'warning', 2200);
+            }
+          } else {
+            p.heading += (Math.random() - 0.5) * 0.5;
+          }
+
+          p.lat += Math.cos(p.heading) * stepDeg * 1.15;
+          p.lng += Math.sin(p.heading) * stepDeg * 1.15;
+        }
+      });
+    }
+
+    // =========================================================
+    // 10. TAGGING & WIN CONDITIONS
+    // =========================================================
+    function handleTagAction() {
+      const me = state.players.get(state.myId);
+      if (!me || !state.gameActive) return;
+
+      if (me.role === 'runner') {
+        if (me.status === 'caught') {
+          showToast('You are already marked as caught.', 'info');
+          return;
+        }
+        showModal({
+          icon: '✋',
+          title: 'Mark Yourself Caught?',
+          body: 'Did a Hunter touch you? Confirming will remove you from active Runners.',
+          buttons: [
+            { label: 'Cancel', className: 'bg-slate-700 text-slate-200' },
+            {
+              label: 'Yes, I\'m Caught',
+              className: 'bg-red-600 text-white',
+              onClick: () => {
+                me.status = 'caught';
+                state.myStatus = 'caught';
+                if (state.mode === 'client') sendToHost({ type: 'CAUGHT', id: state.myId });
+                if (state.mode === 'host') broadcastStateToClients();
+                showToast('You have been marked as CAUGHT.', 'danger');
+                updateHUD();
+                checkWinConditions();
+              }
+            }
+          ]
+        });
+      } else {
+        // Hunter: Tag nearest alive Runner within TAG_PROXIMITY_M
+        if (state.currentPhase === 'headstart') {
+          showToast('You cannot tag Runners during the 5-minute Head Start!', 'warning');
+          return;
+        }
+        let nearest = null;
+        let minD = Infinity;
+        state.players.forEach(p => {
+          if (p.role === 'runner' && p.status === 'alive') {
+            const d = getDistanceMeters(me.lat, me.lng, p.lat, p.lng);
+            if (d < minD) { minD = d; nearest = p; }
+          }
+        });
+
+        if (nearest && minD <= TAG_PROXIMITY_M) {
+          nearest.status = 'caught';
+          playPhaseChangeSound(false);
+          showToast(`🎯 TAGGED ${nearest.name} (${Math.round(minD)}m away)!`, 'success');
+          if (state.mode === 'host') broadcastStateToClients();
+          updateHUD();
+          updateMapMarkers();
+          checkWinConditions();
+        } else {
+          const distStr = nearest ? `${Math.round(minD)}m away` : 'none';
+          showToast(`No Runner within ${TAG_PROXIMITY_M}m to tag! (Nearest: ${distStr})`, 'warning');
+        }
+      }
+    }
+
+    function checkWinConditions() {
+      if (!state.gameActive) return;
+      let aliveRunners = 0;
+      state.players.forEach(p => {
+        if (p.role === 'runner' && p.status === 'alive') aliveRunners++;
+      });
+
+      if (aliveRunners === 0) {
+        finishMatch('hunters', 'ALL RUNNERS CAUGHT! Hunters dominate the Manhunt!');
+      }
+    }
+
+    function finishMatch(winner, message) {
+      state.gameActive = false;
+      if (state.gameLoopInterval) {
+        clearInterval(state.gameLoopInterval);
+        state.gameLoopInterval = null;
+      }
+      if (state.mode === 'host') broadcastStateToClients();
+      playPhaseChangeSound(true);
+
+      showModal({
+        icon: winner === 'hunters' ? '🔴' : '🏆',
+        title: winner === 'hunters' ? 'HUNTERS WIN!' : 'RUNNERS ESCAPED!',
+        body: message + ' Return to the lobby to switch sides and play again.',
+        buttons: [
+          {
+            label: 'Back to Lobby (Switch Sides)',
+            className: 'bg-cyan-600 hover:bg-cyan-500 text-white',
+            onClick: () => stopMatchLocally()
+          }
+        ]
+      });
+    }
+
+    // =========================================================
+    // 11. HUD UPDATES & ROSTER DRAWER
+    // =========================================================
+    function formatMMSS(totalSec) {
+      const s = Math.max(0, Math.floor(totalSec));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+    }
+
+    function updateHUD() {
+      const remaining = Math.max(0, TOTAL_GAME_SECONDS - state.elapsedSeconds);
+      document.getElementById('hud-clock').textContent = formatMMSS(remaining);
+      document.getElementById('hud-elapsed').textContent = `ELAPSED ${formatMMSS(state.elapsedSeconds)}`;
+
+      let aliveRunners = 0;
+      state.players.forEach(p => {
+        if (p.role === 'runner' && p.status === 'alive') aliveRunners++;
+      });
+      document.getElementById('hud-runners-left').textContent = aliveRunners;
+
+      // Role Icon
+      const roleIcon = document.getElementById('hud-role-icon');
+      if (state.myRole === 'hunter') {
+        roleIcon.textContent = '🔴';
+        roleIcon.className = 'w-10 h-10 rounded-xl bg-red-500/20 border border-red-500/40 flex items-center justify-center text-xl shrink-0';
+      } else {
+        roleIcon.textContent = state.myStatus === 'caught' ? '💀' : '🏃';
+        roleIcon.className = 'w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center text-xl shrink-0';
+      }
+
+      // Phase Label & Styling
+      const phaseEl = document.getElementById('hud-phase-label');
+      const mainCard = document.getElementById('hud-main-card');
+      const radarDot = document.getElementById('radar-dot');
+      const radarText = document.getElementById('radar-status-text');
+      const radarPill = document.getElementById('radar-countdown-pill');
+
+      mainCard.classList.remove('escape-border');
+
+      if (state.currentPhase === 'headstart') {
+        phaseEl.textContent = 'HEAD START (0–5M)';
+        phaseEl.className = 'text-[11px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-red-500/25 text-red-400';
+        radarDot.className = 'w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse shrink-0';
+        radarText.textContent = state.myRole === 'hunter'
+          ? 'STAY IN YOUR SPOT! Moving triggers alert!'
+          : 'Run & hide! Hunters locked for 5 min';
+        radarPill.textContent = formatMMSS(state.nextPingIn);
+        radarPill.className = 'font-mono-tech text-xs font-extrabold px-2 py-0.5 rounded-md bg-red-500/20 text-red-300 shrink-0';
+      } else if (state.currentPhase === 'escape') {
+        phaseEl.textContent = 'FINAL ESCAPE (19–20M)';
+        phaseEl.className = 'text-[11px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-amber-500/30 text-amber-300';
+        mainCard.classList.add('escape-border');
+        radarDot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping shrink-0';
+        radarText.textContent = 'ESCAPE! DON\'T GET TOUCHED — LOCATION ALWAYS ON!';
+        radarPill.textContent = 'ALWAYS ON';
+        radarPill.className = 'font-mono-tech text-xs font-extrabold px-2 py-0.5 rounded-md bg-amber-500 text-slate-950 shrink-0';
+      } else {
+        const roundNames = {
+          round1: 'ROUND 1 • 5s PING',
+          round2: 'ROUND 2 • 10s PING',
+          round3: 'ROUND 3 • 15s PING'
+        };
+        phaseEl.textContent = roundNames[state.currentPhase];
+        phaseEl.className = 'text-[11px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-cyan-500/20 text-cyan-300';
+
+        if (state.pingActive) {
+          radarDot.className = 'w-2.5 h-2.5 rounded-full bg-red-500 animate-ping shrink-0';
+          radarText.textContent = state.myRole === 'hunter'
+            ? '📡 RUNNER LOCATIONS REVEALED!'
+            : '⚠️ HUNTERS CAN SEE YOUR LOCATION!';
+          radarPill.textContent = `LIVE ${state.pingRemaining}s`;
+          radarPill.className = 'font-mono-tech text-xs font-extrabold px-2 py-0.5 rounded-md bg-red-600 text-white shrink-0';
+        } else {
+          radarDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0';
+          radarText.textContent = state.myRole === 'hunter'
+            ? 'Runners hidden — scanning for next ping...'
+            : 'You are hidden from Hunter radar';
+          radarPill.textContent = `PING IN ${state.nextPingIn}s`;
+          radarPill.className = 'font-mono-tech text-xs font-extrabold px-2 py-0.5 rounded-md bg-slate-800 text-cyan-300 shrink-0';
+        }
+      }
+    }
+
+    function renderInGameRosterDrawer() {
+      const list = document.getElementById('drawer-player-list');
+      list.innerHTML = '';
+      document.getElementById('drawer-player-count').textContent = state.players.size;
+
+      const me = state.players.get(state.myId);
+      const sorted = Array.from(state.players.values()).sort((a, b) => {
+        if (a.role !== b.role) return a.role === 'hunter' ? -1 : 1;
+        if (a.status !== b.status) return a.status === 'alive' ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+
+      sorted.forEach(p => {
+        const isMe = p.id === state.myId;
+        const canSeeDist = me && (
+          isMe ||
+          p.role === me.role ||
+          (me.role === 'hunter' && state.pingActive)
+        );
+        const distText = canSeeDist && !isMe
+          ? `${Math.round(getDistanceMeters(me.lat, me.lng, p.lat, p.lng))}m`
+          : (isMe ? 'YOU' : 'HIDDEN');
+
+        const row = document.createElement('div');
+        row.className = `flex items-center justify-between px-3.5 py-2.5 rounded-xl border ${
+          p.status === 'caught' ? 'bg-slate-900/40 border-slate-800 opacity-50' : 'bg-slate-900/80 border-slate-700/70'
+        }`;
+        row.innerHTML = `
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="text-base">${p.status === 'caught' ? '💀' : (p.role === 'hunter' ? '🔴' : '🏃')}</span>
+            <div class="min-w-0">
+              <div class="text-xs font-bold text-white truncate">${escapeHtml(p.name)} ${p.violation ? '🚨' : ''}</div>
+              <div class="text-[10px] uppercase font-bold ${p.role === 'hunter' ? 'text-red-400' : 'text-cyan-400'}">
+                ${p.role} • ${p.status}
+              </div>
+            </div>
+          </div>
+          <span class="font-mono-tech text-xs font-bold px-2 py-1 rounded-lg bg-slate-800 text-slate-300">
+            ${distText}
+          </span>
+        `;
+        list.appendChild(row);
+      });
+    }
+
+    // =========================================================
+    // 12. LEAFLET TACTICAL GPS MAP
+    // =========================================================
+    function initLeafletMap() {
+      if (state.map) {
+        state.map.setView([state.myLat, state.myLng], 17);
+        return;
+      }
+
+      try {
+        state.map = L.map('map', {
+          zoomControl: false,
+          attributionControl: true
+        }).setView([state.myLat, state.myLng], 17);
+
+        // Dark Tactical CartoDB Tiles
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+          maxZoom: 20,
+          attribution: '&copy; OpenStreetMap &copy; CARTO'
+        }).addTo(state.map);
+
+        state.markers.clear();
+      } catch (err) {
+        console.error('Leaflet init error:', err);
+        showToast('Map could not load tiles; GPS radar still running.', 'warning');
+      }
+    }
+
+    function createPlayerIcon(player, isMe) {
+      const color = isMe
+        ? (player.role === 'hunter' ? '#ef4444' : '#06b6d4')
+        : (player.role === 'hunter' ? '#f43f5e' : '#22d3ee');
+
+      const ringHtml = (isMe || (player.role === 'runner' && state.pingActive))
+        ? `<div class="marker-pulse" style="background:${color};"></div>`
+        : '';
+
+      const emoji = player.status === 'caught' ? '💀' : (player.role === 'hunter' ? '🔴' : '🏃');
+      const borderStyle = isMe ? 'border: 2.5px solid #ffffff;' : 'border: 1.5px solid rgba(255,255,255,0.6);';
+
+      return L.divIcon({
+        className: 'custom-player-marker',
+        html: `
+          <div style="position:relative; width:30px; height:30px; display:flex; align-items:center; justify-content:center;">
+            ${ringHtml}
+            <div style="position:relative; z-index:2; width:26px; height:26px; border-radius:999px; background:${color}; ${borderStyle} display:flex; align-items:center; justify-content:center; font-size:12px; box-shadow:0 2px 10px rgba(0,0,0,0.6);">
+              ${emoji}
+            </div>
+            <div style="position:absolute; top:28px; left:50%; transform:translateX(-50%); background:rgba(9,13,22,0.85); color:#f8fafc; font-size:9px; font-weight:700; padding:1px 5px; border-radius:5px; white-space:nowrap; border:1px solid rgba(148,163,184,0.3);">
+              ${escapeHtml(player.name.replace(' [AI]', ''))}
+            </div>
+          </div>
+        `,
+        iconSize: [30, 30],
+        iconAnchor: [15, 15]
+      });
+    }
+
+    function updateMapMarkers() {
+      if (!state.map) return;
+
+      const me = state.players.get(state.myId);
+
+      // Draw Hunter 5-Minute Head Start Lock Zone Circle
+      if (me && me.role === 'hunter' && state.currentPhase === 'headstart') {
+        if (!state.lockCircle) {
+          state.lockCircle = L.circle([me.startLat, me.startLng], {
+            radius: HUNTER_LOCK_RADIUS_M,
+            color: '#ef4444',
+            fillColor: '#ef4444',
+            fillOpacity: 0.18,
+            weight: 2,
+            dashArray: '6, 6'
+          }).addTo(state.map);
+        } else {
+          state.lockCircle.setLatLng([me.startLat, me.startLng]);
+        }
+      } else if (state.lockCircle) {
+        state.map.removeLayer(state.lockCircle);
+        state.lockCircle = null;
+      }
+
+      // Track active IDs so stale markers are removed
+      const visibleIds = new Set();
+
+      state.players.forEach(p => {
+        const isMe = p.id === state.myId;
+
+        // Visibility rules:
+        // 1. Always see yourself
+        // 2. Always see teammates on your side
+        // 3. Hunters see alive Runners ONLY when pingActive is true (5s/10s/15s or Escape Always-On)
+        // 4. Runners see Hunters during Head Start (so they know where to run away from) or if caught
+        let visible = false;
+        if (isMe) {
+          visible = true;
+        } else if (p.status === 'caught') {
+          visible = false;
+        } else if (state.myRole === 'hunter') {
+          visible = (p.role === 'hunter') || (p.role === 'runner' && state.pingActive);
+        } else {
+          // I am a Runner
+          visible = (p.role === 'runner') || (p.role === 'hunter' && (state.currentPhase === 'headstart' || state.myStatus === 'caught'));
+        }
+
+        if (visible) {
+          visibleIds.add(p.id);
+          if (state.markers.has(p.id)) {
+            const m = state.markers.get(p.id);
+            m.setLatLng([p.lat, p.lng]);
+            m.setIcon(createPlayerIcon(p, isMe));
+          } else {
+            const m = L.marker([p.lat, p.lng], { icon: createPlayerIcon(p, isMe) }).addTo(state.map);
+            state.markers.set(p.id, m);
+          }
+        }
+      });
+
+      // Remove markers that should now be hidden
+      state.markers.forEach((marker, id) => {
+        if (!visibleIds.has(id)) {
+          state.map.removeLayer(marker);
+          state.markers.delete(id);
+        }
+      });
+    }
+
+    // =========================================================
+    // 13. EVENT LISTENERS & CONTROLS
+    // =========================================================
+    function toggleSound() {
+      state.soundEnabled = !state.soundEnabled;
+      const icon = state.soundEnabled ? '🔊' : '🔇';
+      document.getElementById('btn-sound-toggle-lobby').textContent = icon;
+      document.getElementById('sound-icon-game').textContent = icon;
+      showToast(state.soundEnabled ? 'Audio alerts ON' : 'Audio muted', 'info', 1500);
+    }
+
+    function updateSpeedButtonsUI() {
+      document.querySelectorAll('.speed-btn').forEach(btn => {
+        const s = Number(btn.dataset.speed);
+        if (s === state.simSpeed) {
+          btn.className = 'speed-btn px-2 py-0.5 rounded-lg bg-cyan-600 text-white';
+        } else {
+          btn.className = 'speed-btn px-2 py-0.5 rounded-lg bg-slate-800 text-slate-300';
+        }
+      });
+    }
+
+    function copyRoomCode() {
+      const code = state.roomCode;
+      if (!code) return;
+      try {
+        const temp = document.createElement('textarea');
+        temp.value = code;
+        document.body.appendChild(temp);
+        temp.select();
+        document.execCommand('copy');
+        temp.remove();
+        showToast(`Room Code "${code}" copied! Share with 20+ players.`, 'success');
+      } catch (e) {
+        showToast(`Room Code: ${code}`, 'info');
+      }
+    }
+
+    function moveSimulatedPosition(dir) {
+      const step = 10 / 111111; // ~10 meters per tap
+      const me = state.players.get(state.myId);
+      if (dir === 'N') state.myLat += step;
+      else if (dir === 'S') state.myLat -= step;
+      else if (dir === 'E') state.myLng += step;
+      else if (dir === 'W') state.myLng -= step;
+      else if (dir === 'HOME' && me) {
+        state.myLat = me.startLat;
+        state.myLng = me.startLng;
+      }
+      onMyLocationUpdated();
+      if (state.map) state.map.panTo([state.myLat, state.myLng]);
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      // Screen 1: GPS Buttons
+      document.getElementById('btn-enable-gps').addEventListener('click', startLiveGPS);
+      document.getElementById('btn-sim-gps').addEventListener('click', startSimulatedGPS);
+
+      // Screen 2: Lobby Mode & Side Selection
+      document.getElementById('btn-host-room').addEventListener('click', hostOnlineRoom);
+      document.getElementById('btn-join-room').addEventListener('click', joinOnlineRoom);
+      document.getElementById('btn-demo-mode').addEventListener('click', launchDemoLobby);
+      document.getElementById('btn-add-bot').addEventListener('click', addExtraBot);
+      document.getElementById('btn-copy-code').addEventListener('click', copyRoomCode);
+      document.getElementById('btn-leave-room').addEventListener('click', leaveRoom);
+
+      document.getElementById('btn-choose-hunter').addEventListener('click', () => chooseRole('hunter'));
+      document.getElementById('btn-choose-runner').addEventListener('click', () => chooseRole('runner'));
+      document.getElementById('btn-start-game').addEventListener('click', startMatch);
+
+      // Audio toggles
+      document.getElementById('btn-sound-toggle-lobby').addEventListener('click', toggleSound);
+      document.getElementById('btn-sound-toggle-game').addEventListener('click', toggleSound);
+
+      // Screen 3: Game HUD & Controls
+      document.getElementById('btn-recenter').addEventListener('click', () => {
+        if (state.map) state.map.setView([state.myLat, state.myLng], 17);
+      });
+
+      document.getElementById('btn-open-roster').addEventListener('click', () => {
+        renderInGameRosterDrawer();
+        document.getElementById('game-roster-drawer').classList.remove('hidden');
+      });
+
+      document.getElementById('btn-close-roster').addEventListener('click', () => {
+        document.getElementById('game-roster-drawer').classList.add('hidden');
+      });
+
+      document.getElementById('btn-action-tag').addEventListener('click', handleTagAction);
+
+      document.getElementById('btn-exit-game').addEventListener('click', () => {
+        showModal({
+          icon: '🚪',
+          title: 'Leave Active Match?',
+          body: 'Return to the pre-game lobby? You can switch sides before starting a new game.',
+          buttons: [
+            { label: 'Stay in Game', className: 'bg-slate-700 text-white' },
+            {
+              label: 'Return to Lobby',
+              className: 'bg-red-600 text-white',
+              onClick: () => {
+                if (state.mode === 'host') {
+                  state.gameActive = false;
+                  broadcastStateToClients();
+                }
+                stopMatchLocally();
+              }
+            }
+          ]
+        });
+      });
+
+      // Demo Speed Buttons
+      document.querySelectorAll('.speed-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.simSpeed = Number(btn.dataset.speed);
+          updateSpeedButtonsUI();
+          showToast(`Simulation Speed: ${state.simSpeed}x`, 'info', 1400);
+        });
+      });
+
+      // Sim Joystick Toggle & Direction Buttons
+      document.getElementById('btn-sim-move-toggle').addEventListener('click', () => {
+        document.getElementById('sim-joystick-panel').classList.toggle('hidden');
+      });
+
+      document.querySelectorAll('.joy-btn').forEach(btn => {
+        btn.addEventListener('click', () => moveSimulatedPosition(btn.dataset.dir));
+      });
+    });
+  </script>
+</body>
+</html>
