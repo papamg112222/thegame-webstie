@@ -1,0 +1,1267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Real BLE Hardware Controller</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Fonts: Inter for UI, JetBrains Mono for UUIDs/Hex/Logs -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Inter"', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'monospace'],
+          },
+          colors: {
+            oled: '#000000',
+            surface: '#0a0a0a',
+            surfaceHover: '#121212',
+            line: '#1f1f1f',
+            lineBright: '#333333',
+            ble: '#38bdf8',
+            bleGlow: '#0284c7',
+          },
+          keyframes: {
+            radarPulse: {
+              '0%': { transform: 'scale(0.88)', opacity: '0.65' },
+              '70%': { transform: 'scale(1.22)', opacity: '0' },
+              '100%': { transform: 'scale(1.22)', opacity: '0' },
+            },
+            fadeSlide: {
+              '0%': { opacity: '0', transform: 'translateY(10px)' },
+              '100%': { opacity: '1', transform: 'translateY(0)' },
+            }
+          },
+          animation: {
+            'radar-pulse': 'radarPulse 2.2s cubic-bezier(0.2, 0.6, 0.3, 1) infinite',
+            'fade-slide': 'fadeSlide 0.3s ease-out forwards',
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    /* Pure OLED black baseline and scrollbar polish */
+    html, body {
+      background-color: #000000;
+      color: #f4f4f5;
+      font-family: 'Inter', sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      overflow-x: hidden;
+    }
+
+    ::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #000000;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #222222;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #38bdf8;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-oled text-zinc-100 selection:bg-sky-500/30 selection:text-sky-200">
+
+  <!-- Toast Notification Container (Replaces alert) -->
+  <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-xs w-full pointer-events-none px-2 sm:px-0"></div>
+
+  <!-- Minimal Pitch-Black Top Bar -->
+  <header class="sticky top-0 z-30 w-full bg-black/95 backdrop-blur border-b border-line px-4 sm:px-6 py-3.5">
+    <div class="max-w-4xl mx-auto flex items-center justify-between gap-3">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-surface border border-lineBright flex items-center justify-center text-ble shrink-0">
+          <!-- Bluetooth SVG Icon -->
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"></polyline>
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <span class="font-mono font-bold text-xs sm:text-sm tracking-widest uppercase text-white truncate">REAL.BLE</span>
+            <span id="header-badge" class="px-2 py-0.5 rounded-md text-[10px] font-mono uppercase bg-zinc-900 border border-zinc-800 text-zinc-400">IDLE</span>
+          </div>
+          <p class="text-[11px] font-mono text-zinc-500 truncate">Web Bluetooth GATT Controller</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 shrink-0">
+        <!-- Download standalone HTML for running outside restricted iframes -->
+        <button onclick="downloadStandaloneApp()" class="px-3 py-2 rounded-xl bg-surface border border-line hover:border-lineBright text-[11px] font-mono text-zinc-300 hover:text-white flex items-center gap-1.5 transition" title="Download standalone HTML file to run directly in Chrome or Bluefy">
+          <svg class="w-3.5 h-3.5 text-ble" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span class="hidden sm:inline">Save .HTML</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content Viewport -->
+  <main class="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-10 flex flex-col">
+
+    <!-- ============================================================
+         VIEW 1: REAL BLUETOOTH SCANNER (PITCH-BLACK MINIMAL VIEW)
+         ============================================================ -->
+    <section id="view-scanner" class="flex-1 flex flex-col items-center justify-center py-4 sm:py-8 animate-fade-slide">
+
+      <!-- Radar Scan Trigger -->
+      <div class="relative w-52 h-52 sm:w-60 sm:h-60 flex items-center justify-center mb-8">
+        <div id="ring-1" class="absolute inset-0 rounded-full border border-sky-500/20 pointer-events-none"></div>
+        <div id="ring-2" class="absolute w-40 h-40 sm:w-48 sm:h-48 rounded-full border border-sky-500/25 pointer-events-none"></div>
+        <div id="ring-3" class="absolute w-32 h-32 sm:w-36 sm:h-36 rounded-full border border-sky-400/30 pointer-events-none"></div>
+
+        <button id="btn-scan-real" onclick="scanAndConnectRealBLE()" class="relative z-10 w-32 h-32 sm:w-36 sm:h-36 rounded-full bg-black border-2 border-ble text-white flex flex-col items-center justify-center gap-2 shadow-[0_0_40px_rgba(56,189,248,0.22)] hover:shadow-[0_0_55px_rgba(56,189,248,0.45)] hover:border-white active:scale-95 transition-all duration-200 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
+          <svg id="scan-icon" class="w-9 h-9 text-ble" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"></polyline>
+          </svg>
+          <span id="scan-btn-text" class="text-[11px] font-mono font-bold tracking-widest uppercase text-ble">SCAN REAL BLE</span>
+        </button>
+      </div>
+
+      <!-- Heading & Honest Hardware Description -->
+      <div class="text-center max-w-md mb-6 px-2">
+        <h1 class="text-xl sm:text-2xl font-semibold tracking-tight text-white mb-2">Scan Real Bluetooth Devices</h1>
+        <p class="text-xs sm:text-sm text-zinc-400 leading-relaxed">
+          Opens your browser's native Bluetooth hardware picker to pair with real BLE devices (ESP32, Arduino, HM-10 relays, BLE bulbs, sensors) and inspect everything you can change.
+        </p>
+      </div>
+
+      <!-- Live Environment Diagnostic Pills -->
+      <div class="w-full max-w-lg grid grid-cols-1 sm:grid-cols-3 gap-2.5 mb-6 text-xs font-mono">
+        <div class="bg-surface border border-line rounded-xl p-3 flex sm:flex-col items-center sm:items-start justify-between gap-1">
+          <span class="text-zinc-500 text-[10px] uppercase">Web Bluetooth</span>
+          <span id="diag-api" class="text-zinc-300 font-medium">Checking...</span>
+        </div>
+        <div class="bg-surface border border-line rounded-xl p-3 flex sm:flex-col items-center sm:items-start justify-between gap-1">
+          <span class="text-zinc-500 text-[10px] uppercase">Radio Adapter</span>
+          <span id="diag-radio" class="text-zinc-300 font-medium">Checking...</span>
+        </div>
+        <div class="bg-surface border border-line rounded-xl p-3 flex sm:flex-col items-center sm:items-start justify-between gap-1">
+          <span class="text-zinc-500 text-[10px] uppercase">Security Context</span>
+          <span id="diag-secure" class="text-zinc-300 font-medium">Checking...</span>
+        </div>
+      </div>
+
+      <!-- Dynamic Error / Permissions-Policy Guidance Banner -->
+      <div id="env-warning-box" class="hidden w-full max-w-lg mb-6 bg-zinc-950 border border-amber-500/40 rounded-2xl p-4 text-xs leading-relaxed">
+        <div class="flex items-start gap-3">
+          <svg class="w-5 h-5 text-amber-400 shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+            <line x1="12" y1="9" x2="12" y2="13"></line>
+            <line x1="12" y1="17" x2="12.01" y2="17"></line>
+          </svg>
+          <div class="space-y-2">
+            <p id="env-warning-title" class="font-semibold text-amber-300">Browser Bluetooth Access Restricted</p>
+            <p id="env-warning-msg" class="text-zinc-400"></p>
+            <button onclick="downloadStandaloneApp()" class="mt-1 px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300 hover:bg-amber-500/25 font-mono text-[11px] transition">
+              Download Standalone .HTML to Run in Chrome / Bluefy
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Previously Permitted Real Devices (if browser supports navigator.bluetooth.getDevices) -->
+      <div id="known-devices-section" class="hidden w-full max-w-lg mb-6">
+        <div class="flex items-center justify-between mb-2 px-1">
+          <span class="text-[11px] font-mono uppercase tracking-wider text-zinc-400">Previously Paired BLE Hardware</span>
+          <span id="known-count" class="text-[11px] font-mono text-ble">0</span>
+        </div>
+        <div id="known-devices-list" class="space-y-2"></div>
+      </div>
+
+      <!-- Optional Custom Service UUID Configuration -->
+      <details class="w-full max-w-lg bg-surface border border-line rounded-2xl overflow-hidden">
+        <summary class="px-4 py-3 text-xs font-mono text-zinc-400 hover:text-white cursor-pointer flex items-center justify-between select-none">
+          <span>Advanced: Custom GATT Service UUIDs (ESP32 / Custom IoT)</span>
+          <span class="text-zinc-600">+</span>
+        </summary>
+        <div class="px-4 pb-4 pt-2 border-t border-line space-y-2.5">
+          <p class="text-[11px] text-zinc-500">
+            Web Bluetooth only lets you access services declared during scanning. Standard services (Nordic UART, HM-10 <code class="text-zinc-300">0xFFE0</code>, LED <code class="text-zinc-300">0xFFE5</code>, ESP32 default, Battery, Device Info) are pre-included. Add extra UUIDs below (comma-separated):
+          </p>
+          <input id="custom-uuids-input" type="text" placeholder="e.g. 0x1815, 19b10000-e8f2-537e-4f6c-d104768a1214" class="w-full bg-black border border-lineBright rounded-xl px-3 py-2.5 text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-ble">
+        </div>
+      </details>
+
+      <!-- Live Scanner Log (compact) -->
+      <div class="w-full max-w-lg mt-6 bg-surface border border-line rounded-2xl p-3.5">
+        <div class="flex items-center justify-between pb-2 mb-2 border-b border-line text-[11px] font-mono text-zinc-500">
+          <span>Hardware Activity Log</span>
+          <button onclick="clearLogs()" class="hover:text-zinc-200 transition">Clear</button>
+        </div>
+        <div id="scanner-log" class="h-28 overflow-y-auto font-mono text-[11px] text-zinc-400 space-y-1"></div>
+      </div>
+
+    </section>
+
+    <!-- ============================================================
+         VIEW 2: POST-BLUETOOTH REAL CONTROL & GATT INSPECTOR
+         ("WHAT CAN WE CHANGE AFTER BLUETOOTH")
+         ============================================================ -->
+    <section id="view-control" class="hidden flex-col space-y-6 animate-fade-slide">
+
+      <!-- Top Control Bar -->
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
+        <button onclick="disconnectRealDevice()" class="px-3.5 py-2 rounded-xl bg-surface border border-lineBright hover:border-rose-500/60 text-xs font-mono text-zinc-300 hover:text-rose-300 flex items-center gap-2 transition cursor-pointer">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="19" y1="12" x2="5" y2="12"></line>
+            <polyline points="12 19 5 12 12 5"></polyline>
+          </svg>
+          <span>Disconnect & Scan Again</span>
+        </button>
+
+        <div class="flex items-center gap-2">
+          <button onclick="rediscoverServices()" class="px-3 py-2 rounded-xl bg-surface border border-line hover:border-ble text-xs font-mono text-zinc-300 hover:text-white transition cursor-pointer">
+            Refresh GATT
+          </button>
+          <span id="conn-pill" class="px-2.5 py-1.5 rounded-xl bg-emerald-950/60 border border-emerald-500/40 text-emerald-400 text-[11px] font-mono">
+            GATT CONNECTED
+          </span>
+        </div>
+      </div>
+
+      <!-- Connected Hardware Identity Banner -->
+      <div class="bg-surface border border-lineBright rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div class="flex items-center gap-4 min-w-0">
+          <div class="w-12 h-12 rounded-2xl bg-black border border-ble/50 flex items-center justify-center text-ble shrink-0 shadow-[0_0_20px_rgba(56,189,248,0.18)]">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"></polyline>
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <h2 id="dev-name" class="text-lg font-semibold text-white truncate">Connected BLE Device</h2>
+            <p id="dev-id" class="text-xs font-mono text-zinc-500 truncate mt-0.5">ID: --</p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-3 flex-wrap">
+          <div id="battery-pill" class="hidden px-3 py-1.5 rounded-xl bg-black border border-line text-xs font-mono text-zinc-300 flex items-center gap-1.5">
+            <svg class="w-3.5 h-3.5 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="1" y="6" width="18" height="12" rx="2" ry="2"></rect>
+              <line x1="23" y1="13" x2="23" y2="11"></line>
+            </svg>
+            <span id="battery-val">--%</span>
+          </div>
+          <div class="px-3 py-1.5 rounded-xl bg-black border border-line text-xs font-mono text-zinc-400">
+            <span id="service-count-badge">0 Services</span> · <span id="writable-count-badge" class="text-ble">0 Writable</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============================================================
+           QUICK POWER & COMMAND CONTROLLER (IF WRITABLE CHAR FOUND)
+           ============================================================ -->
+      <div id="quick-control-panel" class="bg-surface border border-line rounded-2xl p-4 sm:p-5 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-semibold text-white flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-ble"></span>
+              Quick Power & Command Transmitter
+            </h3>
+            <p class="text-xs text-zinc-500 mt-0.5">Send real ON / OFF or custom commands to a writable Bluetooth characteristic on this device.</p>
+          </div>
+        </div>
+
+        <!-- Shown when NO writable characteristic was discovered -->
+        <div id="no-writable-notice" class="hidden bg-black border border-line rounded-xl p-4 text-xs text-zinc-400 space-y-1.5">
+          <p class="text-zinc-200 font-medium">No writable GATT characteristics exposed in the scanned services.</p>
+          <p>This device may be read-only (e.g., a sensor, tracker, or audio device), or its control service uses a private vendor UUID not listed in <span class="font-mono text-zinc-300">Advanced &gt; Custom GATT Service UUIDs</span>.</p>
+        </div>
+
+        <!-- Shown when at least 1 writable characteristic exists -->
+        <div id="writable-controls-body" class="hidden space-y-4">
+          <!-- Target Characteristic & Protocol Preset Selector -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label for="target-char-select" class="block text-[11px] font-mono uppercase text-zinc-500 mb-1.5">Target Writable Characteristic</label>
+              <select id="target-char-select" class="w-full bg-black border border-lineBright rounded-xl px-3 py-2.5 text-xs font-mono text-white focus:outline-none focus:border-ble"></select>
+            </div>
+            <div>
+              <label for="protocol-preset-select" class="block text-[11px] font-mono uppercase text-zinc-500 mb-1.5">ON / OFF Payload Format</label>
+              <select id="protocol-preset-select" class="w-full bg-black border border-lineBright rounded-xl px-3 py-2.5 text-xs font-mono text-white focus:outline-none focus:border-ble">
+                <option value="text_on_off">Text: "ON\n" / "OFF\n" (ESP32 / Arduino UART)</option>
+                <option value="text_1_0">Text: "1" / "0" (HM-10 Relay / Serial)</option>
+                <option value="hex_01_00">Raw Byte: 0x01 / 0x00 (GPIO / Automation IO)</option>
+                <option value="hex_led_magic">BLE LED Strip: CC 23 33 / CC 24 33</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Big Tactile Real ON / OFF Buttons -->
+          <div class="grid grid-cols-2 gap-3">
+            <button onclick="sendQuickPower(true)" class="py-4 px-4 rounded-2xl bg-black border-2 border-emerald-500/70 hover:bg-emerald-950/40 active:scale-[0.98] text-emerald-400 font-mono text-sm font-bold tracking-wider uppercase flex items-center justify-center gap-2 transition cursor-pointer">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
+                <line x1="12" y1="2" x2="12" y2="12"></line>
+              </svg>
+              <span>TURN ON</span>
+            </button>
+            <button onclick="sendQuickPower(false)" class="py-4 px-4 rounded-2xl bg-black border-2 border-rose-500/70 hover:bg-rose-950/40 active:scale-[0.98] text-rose-400 font-mono text-sm font-bold tracking-wider uppercase flex items-center justify-center gap-2 transition cursor-pointer">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
+                <line x1="12" y1="2" x2="12" y2="12"></line>
+              </svg>
+              <span>TURN OFF</span>
+            </button>
+          </div>
+
+          <!-- Custom Text / Hex Transmitter -->
+          <div class="pt-2 border-t border-line space-y-2">
+            <div class="flex items-center justify-between text-[11px] font-mono">
+              <span class="text-zinc-400 uppercase">Custom Command / Raw Hex</span>
+              <div class="flex items-center gap-3">
+                <label class="flex items-center gap-1.5 text-zinc-400 cursor-pointer">
+                  <input type="radio" name="cmd-mode" value="utf8" checked class="accent-sky-400">
+                  <span>UTF-8</span>
+                </label>
+                <label class="flex items-center gap-1.5 text-zinc-400 cursor-pointer">
+                  <input type="radio" name="cmd-mode" value="hex" class="accent-sky-400">
+                  <span>HEX</span>
+                </label>
+              </div>
+            </div>
+            <div class="flex gap-2">
+              <input id="custom-cmd-input" type="text" placeholder="e.g. SPEED_UP or 01 FF 00" class="flex-1 min-w-0 bg-black border border-lineBright rounded-xl px-3.5 py-2.5 text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-ble">
+              <button onclick="sendCustomCommand()" class="px-5 py-2.5 rounded-xl bg-sky-500/15 border border-ble text-ble hover:bg-sky-500/25 font-mono text-xs font-semibold uppercase tracking-wider transition cursor-pointer shrink-0">
+                Send
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============================================================
+           DYNAMIC GATT SERVICES & CHARACTERISTICS EXPLORER
+           (SHOWS EVERYTHING THIS REAL DEVICE ACTUALLY LETS YOU CHANGE)
+           ============================================================ -->
+      <div class="space-y-3">
+        <div class="flex items-center justify-between px-1">
+          <h3 class="text-xs font-mono uppercase tracking-wider text-zinc-400">
+            Discovered Hardware Services & Controls
+          </h3>
+          <span class="text-[11px] font-mono text-zinc-500">Live GATT Tree</span>
+        </div>
+
+        <div id="gatt-tree-container" class="space-y-3">
+          <!-- Populated dynamically from real connected BLE device -->
+        </div>
+      </div>
+
+      <!-- Real-Time GATT Transaction Console -->
+      <div class="bg-surface border border-line rounded-2xl p-4">
+        <div class="flex items-center justify-between pb-2 mb-2 border-b border-line text-xs font-mono">
+          <span class="text-zinc-400 flex items-center gap-2">
+            <span class="w-1.5 h-1.5 rounded-full bg-ble animate-pulse"></span>
+            Live GATT Bus Log
+          </span>
+          <button onclick="clearLogs()" class="text-[11px] text-zinc-500 hover:text-white transition cursor-pointer">Clear</button>
+        </div>
+        <div id="control-log" class="h-40 overflow-y-auto font-mono text-[11px] text-zinc-400 space-y-1"></div>
+      </div>
+
+    </section>
+  </main>
+
+  <!-- ============================================================
+       REAL WEB BLUETOOTH CONTROLLER ENGINE
+       ============================================================ -->
+  <script>
+    /**
+     * Global State for Real Web Bluetooth Connection
+     */
+    let activeDevice = null;
+    let activeServer = null;
+    let discoveredCharacteristics = []; // { id, serviceUuid, charUuid, char, subscribed }
+    let writableList = [];
+
+    /**
+     * Standard + Common IoT BLE Service UUIDs requested during scanning.
+     * Web Bluetooth requires services to be listed here (or in custom input) to access them.
+     */
+    const DEFAULT_OPTIONAL_SERVICES = [
+      'generic_access',
+      'generic_attribute',
+      'device_information',
+      'battery_service',
+      'heart_rate',
+      'environmental_sensing',
+      'automation_io',
+      '6e400001-b5a3-f393-e0a9-e50e24dcca9e', // Nordic UART Service (ESP32 / Arduino)
+      '4fafc201-1fb5-459e-8fcc-c5c9c331914b', // Default ESP32 Arduino BLE Server example
+      '0000fe95-0000-1000-8000-00805f9b34fb', // Xiaomi Mi BLE
+      0xffe0, // HM-10 / AT-09 / BLE Relay & Serial
+      0xffe5, // Common BLE RGB Light / Strip
+      0xfff0, // Common Smart Plug / Generic IoT
+      0xff00  // Generic Vendor Service
+    ];
+
+    /**
+     * Human-readable lookup table for well-known 16-bit and 128-bit UUIDs
+     */
+    const KNOWN_UUID_LABELS = {
+      '00001800-0000-1000-8000-00805f9b34fb': 'Generic Access (GAP)',
+      '00001801-0000-1000-8000-00805f9b34fb': 'Generic Attribute (GATT)',
+      '0000180a-0000-1000-8000-00805f9b34fb': 'Device Information',
+      '0000180f-0000-1000-8000-00805f9b34fb': 'Battery Service',
+      '0000180d-0000-1000-8000-00805f9b34fb': 'Heart Rate Service',
+      '00001815-0000-1000-8000-00805f9b34fb': 'Automation IO (Relays / GPIO)',
+      '0000181a-0000-1000-8000-00805f9b34fb': 'Environmental Sensing',
+      '6e400001-b5a3-f393-e0a9-e50e24dcca9e': 'Nordic UART Serial (ESP32 / MCU)',
+      '6e400002-b5a3-f393-e0a9-e50e24dcca9e': 'UART RX (Write Command)',
+      '6e400003-b5a3-f393-e0a9-e50e24dcca9e': 'UART TX (Receive Stream)',
+      '4fafc201-1fb5-459e-8fcc-c5c9c331914b': 'ESP32 Custom BLE Service',
+      '0000ffe0-0000-1000-8000-00805f9b34fb': 'HM-10 / BLE Serial & Relay Service',
+      '0000ffe1-0000-1000-8000-00805f9b34fb': 'HM-10 Read/Write Channel',
+      '0000ffe5-0000-1000-8000-00805f9b34fb': 'BLE Smart LED Control Service',
+      '0000ffe9-0000-1000-8000-00805f9b34fb': 'BLE Smart LED Write Channel',
+      '0000fff0-0000-1000-8000-00805f9b34fb': 'Smart IoT Vendor Service (0xFFF0)',
+      '00002a00-0000-1000-8000-00805f9b34fb': 'Device Name',
+      '00002a19-0000-1000-8000-00805f9b34fb': 'Battery Level (%)',
+      '00002a29-0000-1000-8000-00805f9b34fb': 'Manufacturer Name',
+      '00002a24-0000-1000-8000-00805f9b34fb': 'Model Number',
+      '00002a26-0000-1000-8000-00805f9b34fb': 'Firmware Revision',
+      '00002a6e-0000-1000-8000-00805f9b34fb': 'Temperature Sensor'
+    };
+
+    /**
+     * Run Environment Diagnostics on Load
+     */
+    window.addEventListener('DOMContentLoaded', async () => {
+      const apiEl = document.getElementById('diag-api');
+      const radioEl = document.getElementById('diag-radio');
+      const secureEl = document.getElementById('diag-secure');
+      const scanBtn = document.getElementById('btn-scan-real');
+
+      // 1. Check Secure Context (HTTPS or localhost required for Web Bluetooth)
+      if (window.isSecureContext) {
+        secureEl.textContent = 'HTTPS / Secure';
+        secureEl.className = 'text-emerald-400 font-medium';
+      } else {
+        secureEl.textContent = 'Not Secure';
+        secureEl.className = 'text-rose-400 font-medium';
+      }
+
+      // 2. Check Web Bluetooth API Presence
+      if ('bluetooth' in navigator) {
+        apiEl.textContent = 'Available';
+        apiEl.className = 'text-emerald-400 font-medium';
+        appendLog('Web Bluetooth API detected in this browser.');
+
+        // 3. Check Bluetooth Radio Availability (if supported)
+        try {
+          if (typeof navigator.bluetooth.getAvailability === 'function') {
+            const available = await navigator.bluetooth.getAvailability();
+            if (available) {
+              radioEl.textContent = 'BLE Ready';
+              radioEl.className = 'text-emerald-400 font-medium';
+              appendLog('Bluetooth hardware adapter is available.');
+            } else {
+              radioEl.textContent = 'No Adapter / Off';
+              radioEl.className = 'text-amber-400 font-medium';
+              appendLog('Bluetooth adapter reported unavailable or disabled.');
+            }
+          } else {
+            radioEl.textContent = 'Manual Check';
+            radioEl.className = 'text-zinc-300 font-medium';
+          }
+        } catch (err) {
+          radioEl.textContent = 'Blocked (Iframe)';
+          radioEl.className = 'text-amber-400 font-medium';
+          showEnvironmentWarning(
+            'Preview Sandbox Blocks Bluetooth Hardware',
+            'This embedded preview frame restricts navigator.bluetooth via browser Permissions-Policy. Click "Save .HTML" and open the file in Google Chrome (PC/Android) or Bluefy (iOS) to connect to real Bluetooth hardware.'
+          );
+          appendLog('Permissions restriction detected: ' + err.message, 'warn');
+        }
+
+        // 4. Load previously permitted real devices if supported by browser
+        await loadPreviouslyPairedDevices();
+
+      } else {
+        apiEl.textContent = 'Unsupported';
+        apiEl.className = 'text-rose-400 font-medium';
+        radioEl.textContent = 'Unavailable';
+        radioEl.className = 'text-zinc-500 font-medium';
+        scanBtn.disabled = true;
+        showEnvironmentWarning(
+          'Web Bluetooth Not Supported in This Browser',
+          'Safari and standard iOS browsers disable Web Bluetooth. Use Google Chrome or Microsoft Edge on Windows/Mac/Android, or the Bluefy browser on iPhone/iPad.'
+        );
+        appendLog('ERROR: navigator.bluetooth is not supported in this browser.', 'error');
+      }
+    });
+
+    /**
+     * Load real devices previously granted permission (Chrome flag / supported browsers)
+     */
+    async function loadPreviouslyPairedDevices() {
+      try {
+        if (typeof navigator.bluetooth.getDevices === 'function') {
+          const devices = await navigator.bluetooth.getDevices();
+          if (devices && devices.length > 0) {
+            const section = document.getElementById('known-devices-section');
+            const list = document.getElementById('known-devices-list');
+            const count = document.getElementById('known-count');
+
+            section.classList.remove('hidden');
+            count.textContent = `${devices.length} device(s)`;
+            list.innerHTML = '';
+
+            devices.forEach((dev) => {
+              const card = document.createElement('button');
+              card.className = 'w-full text-left bg-surface hover:bg-surfaceHover border border-line hover:border-ble rounded-xl p-3.5 flex items-center justify-between transition cursor-pointer';
+              card.onclick = () => connectToSelectedDevice(dev);
+              card.innerHTML = `
+                <div class="min-w-0">
+                  <div class="text-sm font-medium text-white truncate">${escapeHtml(dev.name || 'Unnamed BLE Device')}</div>
+                  <div class="text-[11px] font-mono text-zinc-500 truncate">${escapeHtml(dev.id)}</div>
+                </div>
+                <span class="px-2.5 py-1 rounded-lg bg-black border border-lineBright text-[11px] font-mono text-ble shrink-0">Connect &rarr;</span>
+              `;
+              list.appendChild(card);
+            });
+          }
+        }
+      } catch (err) {
+        // Silently ignore if browser restricts getDevices()
+      }
+    }
+
+    /**
+     * Parse user-supplied custom Service UUIDs safely
+     */
+    function buildOptionalServicesList() {
+      const services = [...DEFAULT_OPTIONAL_SERVICES];
+      const raw = document.getElementById('custom-uuids-input').value.trim();
+      if (!raw) return services;
+
+      const entries = raw.split(',').map(s => s.trim()).filter(Boolean);
+      for (const entry of entries) {
+        if (/^0x[0-9a-fA-F]{4}$/.test(entry)) {
+          services.push(parseInt(entry, 16));
+        } else if (/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(entry)) {
+          services.push(entry.toLowerCase());
+        } else {
+          appendLog(`Ignored invalid custom UUID: "${entry}"`, 'warn');
+        }
+      }
+      return services;
+    }
+
+    /**
+     * Trigger Real OS Web Bluetooth Picker
+     */
+    async function scanAndConnectRealBLE() {
+      if (!('bluetooth' in navigator)) {
+        showToast('Web Bluetooth is not supported in this browser.', 'error');
+        return;
+      }
+
+      setScanningUI(true);
+      appendLog('Opening native browser Bluetooth device picker...');
+
+      try {
+        const optionalServices = buildOptionalServicesList();
+
+        const device = await navigator.bluetooth.requestDevice({
+          acceptAllDevices: true,
+          optionalServices: optionalServices
+        });
+
+        appendLog(`Selected hardware: ${device.name || 'Unnamed'} [${device.id}]`, 'success');
+        await connectToSelectedDevice(device);
+
+      } catch (err) {
+        setScanningUI(false);
+
+        if (err.name === 'NotFoundError') {
+          appendLog('Bluetooth picker closed without selecting a device.');
+        } else if (err.name === 'SecurityError' || (err.message && err.message.toLowerCase().includes('permissions policy'))) {
+          appendLog(`Security/Iframe Block: ${err.message}`, 'error');
+          showEnvironmentWarning(
+            'Bluetooth Blocked Inside Preview Frame',
+            'Your browser prevented this preview iframe from accessing Bluetooth hardware. Click "Save .HTML" below and open the file directly in Chrome (Windows/Mac/Android) or Bluefy (iOS).'
+          );
+          showToast('Preview iframe blocked Bluetooth. Save .HTML to run locally.', 'error');
+        } else {
+          appendLog(`Scan error: ${err.message}`, 'error');
+          showToast(err.message || 'Failed to scan Bluetooth', 'error');
+        }
+      }
+    }
+
+    /**
+     * Connect to Real GATT Server & Transition to Post-Bluetooth Control View
+     */
+    async function connectToSelectedDevice(device) {
+      try {
+        setScanningUI(true);
+        activeDevice = device;
+
+        // Clean up any previous listener then attach disconnect handler
+        activeDevice.removeEventListener('gattserverdisconnected', handleUnexpectedDisconnect);
+        activeDevice.addEventListener('gattserverdisconnected', handleUnexpectedDisconnect);
+
+        appendLog(`Connecting to GATT server on ${device.name || device.id}...`);
+        activeServer = await activeDevice.gatt.connect();
+
+        setScanningUI(false);
+        appendLog('GATT Server connected!', 'success');
+        showToast(`Connected to ${device.name || 'BLE Device'}`, 'success');
+
+        // Switch UI to Post-Bluetooth Control View
+        openControlView();
+
+        // Discover real services & characteristics on this hardware
+        await discoverAllGattCapabilities();
+
+      } catch (err) {
+        setScanningUI(false);
+        appendLog(`Connection failed: ${err.message}`, 'error');
+        showToast('GATT connection failed: ' + err.message, 'error');
+      }
+    }
+
+    /**
+     * Switch from Scanner View to Control View
+     */
+    function openControlView() {
+      document.getElementById('view-scanner').classList.add('hidden');
+      document.getElementById('view-control').classList.remove('hidden');
+      document.getElementById('view-control').classList.add('flex');
+
+      const badge = document.getElementById('header-badge');
+      badge.textContent = 'CONNECTED';
+      badge.className = 'px-2 py-0.5 rounded-md text-[10px] font-mono uppercase bg-emerald-950 border border-emerald-500/40 text-emerald-400';
+
+      document.getElementById('dev-name').textContent = activeDevice.name || 'Unnamed BLE Peripheral';
+      document.getElementById('dev-id').textContent = `ID: ${activeDevice.id}`;
+      document.getElementById('battery-pill').classList.add('hidden');
+    }
+
+    /**
+     * Inspect All Real Primary Services and Characteristics on the Connected Hardware
+     */
+    async function discoverAllGattCapabilities() {
+      if (!activeServer || !activeServer.connected) return;
+
+      const treeContainer = document.getElementById('gatt-tree-container');
+      treeContainer.innerHTML = `
+        <div class="bg-surface border border-line rounded-2xl p-6 text-center font-mono text-xs text-zinc-400">
+          Querying real GATT services & characteristics from hardware...
+        </div>
+      `;
+
+      discoveredCharacteristics = [];
+      writableList = [];
+
+      let services = [];
+      try {
+        services = await activeServer.getPrimaryServices();
+      } catch (err) {
+        appendLog(`getPrimaryServices() notice: ${err.message}. Trying individual service probes...`, 'warn');
+        // Fallback: probe optional services individually
+        const optional = buildOptionalServicesList();
+        for (const uuid of optional) {
+          try {
+            const s = await activeServer.getPrimaryService(uuid);
+            if (s) services.push(s);
+          } catch (_) {
+            // Service not present on this device
+          }
+        }
+      }
+
+      appendLog(`Discovered ${services.length} accessible primary service(s).`, 'success');
+      document.getElementById('service-count-badge').textContent = `${services.length} Service${services.length === 1 ? '' : 's'}`;
+
+      if (services.length === 0) {
+        treeContainer.innerHTML = `
+          <div class="bg-surface border border-line rounded-2xl p-5 text-xs text-zinc-400 space-y-2">
+            <p class="text-white font-medium">Connected, but 0 permitted GATT services were exposed.</p>
+            <p>Many consumer devices (like standard Bluetooth headphones, mice, or proprietary Smart TVs) use Classic Bluetooth or private vendor UUIDs. If you know your device's custom Service UUID, disconnect and add it under <span class="font-mono text-zinc-200">Advanced: Custom GATT Service UUIDs</span>.</p>
+          </div>
+        `;
+        refreshQuickControlPanel();
+        return;
+      }
+
+      treeContainer.innerHTML = '';
+
+      for (let sIdx = 0; sIdx < services.length; sIdx++) {
+        const service = services[sIdx];
+        const sUuid = service.uuid.toLowerCase();
+        const sLabel = KNOWN_UUID_LABELS[sUuid] || 'Custom GATT Service';
+
+        appendLog(`Service: ${sLabel} (${sUuid})`);
+
+        let characteristics = [];
+        try {
+          characteristics = await service.getCharacteristics();
+        } catch (err) {
+          appendLog(`Could not read characteristics for ${sUuid}: ${err.message}`, 'warn');
+        }
+
+        // Build Service Card
+        const serviceCard = document.createElement('div');
+        serviceCard.className = 'bg-surface border border-line rounded-2xl overflow-hidden';
+
+        const header = document.createElement('div');
+        header.className = 'px-4 py-3 bg-black/60 border-b border-line flex flex-col sm:flex-row sm:items-center justify-between gap-1';
+        header.innerHTML = `
+          <div class="font-medium text-sm text-white">${escapeHtml(sLabel)}</div>
+          <div class="text-[11px] font-mono text-zinc-500 break-all">${escapeHtml(sUuid)}</div>
+        `;
+        serviceCard.appendChild(header);
+
+        const body = document.createElement('div');
+        body.className = 'divide-y divide-line';
+
+        if (characteristics.length === 0) {
+          body.innerHTML = `<div class="p-4 text-xs font-mono text-zinc-500">No accessible characteristics in this service.</div>`;
+        }
+
+        for (let cIdx = 0; cIdx < characteristics.length; cIdx++) {
+          const char = characteristics[cIdx];
+          const cUuid = char.uuid.toLowerCase();
+          const cLabel = KNOWN_UUID_LABELS[cUuid] || 'GATT Characteristic';
+          const entryId = `char_${sIdx}_${cIdx}`;
+
+          const props = char.properties;
+          const canRead = !!props.read;
+          const canWrite = !!(props.write || props.writeWithoutResponse);
+          const canNotify = !!(props.notify || props.indicate);
+
+          const entry = {
+            id: entryId,
+            serviceUuid: sUuid,
+            serviceLabel: sLabel,
+            charUuid: cUuid,
+            charLabel: cLabel,
+            char,
+            subscribed: false,
+            handler: null
+          };
+
+          discoveredCharacteristics.push(entry);
+          if (canWrite) {
+            writableList.push(entry);
+          }
+
+          // Auto-read Battery Level if present
+          if (cUuid === '00002a19-0000-1000-8000-00805f9b34fb' && canRead) {
+            autoReadBattery(char);
+          }
+
+          // Render Characteristic Row
+          const row = document.createElement('div');
+          row.className = 'p-4 space-y-3';
+          row.innerHTML = `
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div class="min-w-0">
+                <div class="text-xs font-semibold text-zinc-200">${escapeHtml(cLabel)}</div>
+                <div class="text-[11px] font-mono text-zinc-500 break-all">${escapeHtml(cUuid)}</div>
+              </div>
+              <div class="flex flex-wrap gap-1.5 shrink-0">
+                ${canRead ? '<span class="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-[10px] font-mono text-zinc-300">READ</span>' : ''}
+                ${props.write ? '<span class="px-2 py-0.5 rounded bg-sky-950/60 border border-sky-500/40 text-[10px] font-mono text-sky-300">WRITE</span>' : ''}
+                ${props.writeWithoutResponse ? '<span class="px-2 py-0.5 rounded bg-sky-950/60 border border-sky-500/40 text-[10px] font-mono text-sky-300">WRITE_NR</span>' : ''}
+                ${canNotify ? '<span class="px-2 py-0.5 rounded bg-emerald-950/60 border border-emerald-500/40 text-[10px] font-mono text-emerald-300">NOTIFY</span>' : ''}
+              </div>
+            </div>
+
+            <!-- Live Value Output -->
+            <div id="val-box-${entryId}" class="hidden bg-black border border-line rounded-xl p-3 font-mono text-[11px] space-y-1">
+              <div class="text-zinc-500">UTF-8: <span id="val-utf8-${entryId}" class="text-white"></span></div>
+              <div class="text-zinc-500">HEX: <span id="val-hex-${entryId}" class="text-ble"></span></div>
+              <div class="text-zinc-500">DEC: <span id="val-dec-${entryId}" class="text-zinc-300"></span></div>
+            </div>
+
+            <!-- Action Controls for this Characteristic -->
+            <div class="flex flex-wrap items-center gap-2">
+              ${canRead ? `
+                <button onclick="readCharacteristicById('${entryId}')" class="px-3 py-2 rounded-xl bg-black border border-lineBright hover:border-white text-xs font-mono text-zinc-200 transition cursor-pointer">
+                  Read Value
+                </button>
+              ` : ''}
+
+              ${canNotify ? `
+                <button id="btn-notify-${entryId}" onclick="toggleNotifyById('${entryId}')" class="px-3 py-2 rounded-xl bg-black border border-lineBright hover:border-emerald-400 text-xs font-mono text-zinc-200 transition cursor-pointer">
+                  Subscribe Live
+                </button>
+              ` : ''}
+
+              ${canWrite ? `
+                <div class="flex flex-1 min-w-[220px] gap-2">
+                  <input id="input-write-${entryId}" type="text" placeholder="Text or 0x.. hex bytes" class="flex-1 min-w-0 bg-black border border-lineBright rounded-xl px-3 py-2 text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-ble">
+                  <button onclick="writeCharacteristicInline('${entryId}')" class="px-3.5 py-2 rounded-xl bg-sky-500/15 border border-ble text-ble hover:bg-sky-500/25 text-xs font-mono font-medium transition cursor-pointer shrink-0">
+                    Write
+                  </button>
+                </div>
+              ` : ''}
+            </div>
+          `;
+          body.appendChild(row);
+        }
+
+        serviceCard.appendChild(body);
+        treeContainer.appendChild(serviceCard);
+      }
+
+      refreshQuickControlPanel();
+    }
+
+    /**
+     * Populate the Quick Power Transmitter dropdown with real discovered writable characteristics
+     */
+    function refreshQuickControlPanel() {
+      const badge = document.getElementById('writable-count-badge');
+      const notice = document.getElementById('no-writable-notice');
+      const body = document.getElementById('writable-controls-body');
+      const select = document.getElementById('target-char-select');
+
+      badge.textContent = `${writableList.length} Writable`;
+
+      if (writableList.length === 0) {
+        notice.classList.remove('hidden');
+        body.classList.add('hidden');
+        return;
+      }
+
+      notice.classList.add('hidden');
+      body.classList.remove('hidden');
+      select.innerHTML = '';
+
+      // Prefer UART RX or HM-10 FFE1 or LED FFE9 as default selection
+      let preferredIndex = 0;
+      writableList.forEach((item, idx) => {
+        const opt = document.createElement('option');
+        opt.value = item.id;
+        const shortUuid = item.charUuid.slice(0, 8);
+        opt.textContent = `${item.charLabel} (${shortUuid}...)`;
+        select.appendChild(opt);
+
+        if (
+          item.charUuid.startsWith('6e400002') ||
+          item.charUuid.startsWith('0000ffe1') ||
+          item.charUuid.startsWith('0000ffe9')
+        ) {
+          preferredIndex = idx;
+        }
+      });
+
+      select.selectedIndex = preferredIndex;
+    }
+
+    /**
+     * Auto-read real battery percentage if device exposes Battery Service (0x2A19)
+     */
+    async function autoReadBattery(char) {
+      try {
+        const val = await char.readValue();
+        const pct = val.getUint8(0);
+        document.getElementById('battery-val').textContent = `${pct}%`;
+        document.getElementById('battery-pill').classList.remove('hidden');
+        appendLog(`Battery Level: ${pct}%`, 'success');
+      } catch (_) {
+        // Ignore if battery read is protected
+      }
+    }
+
+    /**
+     * Read Real Bytes from a Characteristic
+     */
+    async function readCharacteristicById(entryId) {
+      const entry = discoveredCharacteristics.find(c => c.id === entryId);
+      if (!entry) return;
+
+      try {
+        const dataView = await entry.char.readValue();
+        displayCharacteristicValue(entryId, dataView);
+        appendLog(`READ [${entry.charUuid.slice(0, 8)}]: ${formatHex(dataView)}`, 'success');
+      } catch (err) {
+        appendLog(`Read failed on ${entry.charUuid.slice(0, 8)}: ${err.message}`, 'error');
+        showToast('Read failed: ' + err.message, 'error');
+      }
+    }
+
+    /**
+     * Subscribe / Unsubscribe to Live Real-Time Hardware Notifications
+     */
+    async function toggleNotifyById(entryId) {
+      const entry = discoveredCharacteristics.find(c => c.id === entryId);
+      if (!entry) return;
+      const btn = document.getElementById(`btn-notify-${entryId}`);
+
+      try {
+        if (!entry.subscribed) {
+          entry.handler = (event) => {
+            const val = event.target.value;
+            displayCharacteristicValue(entryId, val);
+            appendLog(`NOTIFY [${entry.charUuid.slice(0, 8)}]: ${formatHex(val)}`);
+          };
+          await entry.char.startNotifications();
+          entry.char.addEventListener('characteristicvaluechanged', entry.handler);
+          entry.subscribed = true;
+
+          btn.textContent = 'Stop Live Stream';
+          btn.className = 'px-3 py-2 rounded-xl bg-emerald-950/60 border border-emerald-500/60 text-xs font-mono text-emerald-300 transition cursor-pointer';
+          appendLog(`Subscribed to live notifications on ${entry.charUuid.slice(0, 8)}.`, 'success');
+        } else {
+          await entry.char.stopNotifications();
+          if (entry.handler) {
+            entry.char.removeEventListener('characteristicvaluechanged', entry.handler);
+          }
+          entry.subscribed = false;
+
+          btn.textContent = 'Subscribe Live';
+          btn.className = 'px-3 py-2 rounded-xl bg-black border border-lineBright hover:border-emerald-400 text-xs font-mono text-zinc-200 transition cursor-pointer';
+          appendLog(`Unsubscribed from ${entry.charUuid.slice(0, 8)}.`);
+        }
+      } catch (err) {
+        appendLog(`Notify toggle failed: ${err.message}`, 'error');
+        showToast('Notify error: ' + err.message, 'error');
+      }
+    }
+
+    /**
+     * Write Real Bytes via Quick ON / OFF Buttons
+     */
+    async function sendQuickPower(turnOn) {
+      const targetId = document.getElementById('target-char-select').value;
+      const preset = document.getElementById('protocol-preset-select').value;
+      const entry = discoveredCharacteristics.find(c => c.id === targetId);
+
+      if (!entry) {
+        showToast('No writable characteristic selected.', 'error');
+        return;
+      }
+
+      let bytes;
+      let label;
+
+      if (preset === 'text_on_off') {
+        const str = turnOn ? 'ON\n' : 'OFF\n';
+        bytes = new TextEncoder().encode(str);
+        label = turnOn ? '"ON\\n"' : '"OFF\\n"';
+      } else if (preset === 'text_1_0') {
+        const str = turnOn ? '1' : '0';
+        bytes = new TextEncoder().encode(str);
+        label = `"${str}"`;
+      } else if (preset === 'hex_01_00') {
+        bytes = new Uint8Array([turnOn ? 0x01 : 0x00]);
+        label = turnOn ? '0x01' : '0x00';
+      } else {
+        // Common BLE LED strip magic power bytes
+        bytes = new Uint8Array(turnOn ? [0xCC, 0x23, 0x33] : [0xCC, 0x24, 0x33]);
+        label = turnOn ? 'CC 23 33' : 'CC 24 33';
+      }
+
+      await writeBytesToCharacteristic(entry, bytes, label);
+    }
+
+    /**
+     * Send Custom UTF-8 or Hex Command from Quick Panel
+     */
+    async function sendCustomCommand() {
+      const targetId = document.getElementById('target-char-select').value;
+      const entry = discoveredCharacteristics.find(c => c.id === targetId);
+      const input = document.getElementById('custom-cmd-input');
+      const raw = input.value.trim();
+
+      if (!entry) {
+        showToast('No writable characteristic selected.', 'error');
+        return;
+      }
+      if (!raw) {
+        showToast('Enter a command or hex bytes first.', 'error');
+        return;
+      }
+
+      const mode = document.querySelector('input[name="cmd-mode"]:checked').value;
+      try {
+        const bytes = mode === 'hex' ? parseHexBytes(raw) : new TextEncoder().encode(raw + '\n');
+        await writeBytesToCharacteristic(entry, bytes, mode === 'hex' ? raw.toUpperCase() : `"${raw}"`);
+        input.value = '';
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+
+    /**
+     * Write directly to any individual characteristic from its card in the GATT tree
+     */
+    async function writeCharacteristicInline(entryId) {
+      const entry = discoveredCharacteristics.find(c => c.id === entryId);
+      const input = document.getElementById(`input-write-${entryId}`);
+      if (!entry || !input) return;
+
+      const raw = input.value.trim();
+      if (!raw) {
+        showToast('Enter text or 0x.. hex bytes to write.', 'error');
+        return;
+      }
+
+      try {
+        // Auto-detect hex if string starts with 0x
+        let bytes;
+        if (/^0x/i.test(raw)) {
+          bytes = parseHexBytes(raw);
+        } else {
+          bytes = new TextEncoder().encode(raw);
+        }
+        await writeBytesToCharacteristic(entry, bytes, raw);
+        input.value = '';
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+
+    /**
+     * Core GATT Write Helper (handles writeWithoutResponse, writeWithResponse, and legacy writeValue)
+     */
+    async function writeBytesToCharacteristic(entry, uint8Array, label) {
+      try {
+        const char = entry.char;
+        if (char.properties.writeWithoutResponse && typeof char.writeValueWithoutResponse === 'function') {
+          await char.writeValueWithoutResponse(uint8Array);
+        } else if (typeof char.writeValueWithResponse === 'function') {
+          await char.writeValueWithResponse(uint8Array);
+        } else {
+          await char.writeValue(uint8Array);
+        }
+
+        const hexStr = Array.from(uint8Array).map(b => b.toString(16).padStart(2, '0').toUpperCase()).join(' ');
+        appendLog(`WRITE [${entry.charUuid.slice(0, 8)}] -> ${label} (${hexStr})`, 'success');
+        showToast(`Sent ${label}`, 'success');
+      } catch (err) {
+        appendLog(`Write failed on ${entry.charUuid.slice(0, 8)}: ${err.message}`, 'error');
+        showToast('Write error: ' + err.message, 'error');
+      }
+    }
+
+    /**
+     * Refresh GATT Services on Active Connection
+     */
+    async function rediscoverServices() {
+      if (!activeServer || !activeServer.connected) {
+        showToast('Device is not connected.', 'error');
+        return;
+      }
+      appendLog('Re-scanning GATT services...');
+      await discoverAllGattCapabilities();
+    }
+
+    /**
+     * Manual Disconnect & Return to Scanner
+     */
+    function disconnectRealDevice() {
+      if (activeDevice && activeDevice.gatt && activeDevice.gatt.connected) {
+        activeDevice.gatt.disconnect();
+      } else {
+        returnToScannerView();
+      }
+    }
+
+    function handleUnexpectedDisconnect() {
+      appendLog('Hardware disconnected from GATT server.', 'warn');
+      showToast('Bluetooth device disconnected', 'warn');
+      returnToScannerView();
+    }
+
+    function returnToScannerView() {
+      activeServer = null;
+      discoveredCharacteristics = [];
+      writableList = [];
+
+      document.getElementById('view-control').classList.add('hidden');
+      document.getElementById('view-control').classList.remove('flex');
+      document.getElementById('view-scanner').classList.remove('hidden');
+
+      const badge = document.getElementById('header-badge');
+      badge.textContent = 'IDLE';
+      badge.className = 'px-2 py-0.5 rounded-md text-[10px] font-mono uppercase bg-zinc-900 border border-zinc-800 text-zinc-400';
+
+      loadPreviouslyPairedDevices();
+    }
+
+    /* ============================================================
+       DATA FORMATTING & UI UTILITY FUNCTIONS
+       ============================================================ */
+
+    function parseHexBytes(str) {
+      const cleaned = str.replace(/0x/gi, '').replace(/[\s,:-]+/g, ' ').trim();
+      if (!cleaned) throw new Error('Invalid hex input');
+      const tokens = cleaned.includes(' ')
+        ? cleaned.split(' ')
+        : cleaned.match(/.{1,2}/g);
+
+      if (!tokens) throw new Error('Invalid hex byte sequence');
+      const bytes = tokens.map(tok => {
+        if (!/^[0-9a-fA-F]{1,2}$/.test(tok)) {
+          throw new Error(`Invalid hex byte: "${tok}"`);
+        }
+        return parseInt(tok, 16);
+      });
+      return new Uint8Array(bytes);
+    }
+
+    function formatHex(dataView) {
+      const arr = [];
+      for (let i = 0; i < dataView.byteLength; i++) {
+        arr.push(dataView.getUint8(i).toString(16).padStart(2, '0').toUpperCase());
+      }
+      return arr.join(' ') || '(empty)';
+    }
+
+    function displayCharacteristicValue(entryId, dataView) {
+      const box = document.getElementById(`val-box-${entryId}`);
+      const utf8El = document.getElementById(`val-utf8-${entryId}`);
+      const hexEl = document.getElementById(`val-hex-${entryId}`);
+      const decEl = document.getElementById(`val-dec-${entryId}`);
+      if (!box) return;
+
+      box.classList.remove('hidden');
+
+      const bytes = new Uint8Array(dataView.buffer, dataView.byteOffset, dataView.byteLength);
+      let decoded = '';
+      try {
+        decoded = new TextDecoder('utf-8').decode(bytes).replace(/[^\x20-\x7E]/g, '.');
+      } catch (_) {
+        decoded = '(binary)';
+      }
+
+      utf8El.textContent = decoded || '(empty)';
+      hexEl.textContent = formatHex(dataView);
+      decEl.textContent = Array.from(bytes).join(', ') || '(empty)';
+    }
+
+    function setScanningUI(scanning) {
+      const rings = ['ring-1', 'ring-2', 'ring-3'];
+      const btnText = document.getElementById('scan-btn-text');
+      const badge = document.getElementById('header-badge');
+
+      rings.forEach(id => {
+        const el = document.getElementById(id);
+        if (scanning) el.classList.add('animate-radar-pulse');
+        else el.classList.remove('animate-radar-pulse');
+      });
+
+      if (scanning) {
+        btnText.textContent = 'PAIRING...';
+        badge.textContent = 'SCANNING';
+        badge.className = 'px-2 py-0.5 rounded-md text-[10px] font-mono uppercase bg-sky-950 border border-sky-500/40 text-ble';
+      } else {
+        btnText.textContent = 'SCAN REAL BLE';
+        if (!activeServer || !activeServer.connected) {
+          badge.textContent = 'IDLE';
+          badge.className = 'px-2 py-0.5 rounded-md text-[10px] font-mono uppercase bg-zinc-900 border border-zinc-800 text-zinc-400';
+        }
+      }
+    }
+
+    function showEnvironmentWarning(title, msg) {
+      const box = document.getElementById('env-warning-box');
+      document.getElementById('env-warning-title').textContent = title;
+      document.getElementById('env-warning-msg').textContent = msg;
+      box.classList.remove('hidden');
+    }
+
+    function appendLog(message, level = 'info') {
+      const time = new Date().toTimeString().split(' ')[0];
+      const colorClass =
+        level === 'error' ? 'text-rose-400' :
+        level === 'warn' ? 'text-amber-400' :
+        level === 'success' ? 'text-emerald-400' :
+        'text-zinc-300';
+
+      const targets = ['scanner-log', 'control-log'];
+      targets.forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const row = document.createElement('div');
+        row.className = colorClass;
+        row.innerHTML = `<span class="text-zinc-600">[${time}]</span> ${escapeHtml(message)}`;
+        el.appendChild(row);
+        el.scrollTop = el.scrollHeight;
+      });
+    }
+
+    function clearLogs() {
+      ['scanner-log', 'control-log'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.innerHTML = '';
+      });
+    }
+
+    function showToast(text, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const border =
+        type === 'error' ? 'border-rose-500/60 text-rose-300' :
+        type === 'success' ? 'border-emerald-500/60 text-emerald-300' :
+        type === 'warn' ? 'border-amber-500/60 text-amber-300' :
+        'border-lineBright text-zinc-200';
+
+      const toast = document.createElement('div');
+      toast.className = `px-3.5 py-2.5 rounded-xl bg-black/95 border ${border} text-xs font-mono shadow-2xl transition-all duration-200 opacity-0 translate-y-1`;
+      toast.textContent = text;
+      container.appendChild(toast);
+
+      requestAnimationFrame(() => {
+        toast.classList.remove('opacity-0', 'translate-y-1');
+      });
+
+      setTimeout(() => {
+        toast.classList.add('opacity-0');
+        setTimeout(() => toast.remove(), 220);
+      }, 3000);
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    /**
+     * Download this exact single-file app as a standalone .html file
+     * so users can run it outside any sandboxed preview iframe.
+     */
+    function downloadStandaloneApp() {
+      try {
+        const htmlContent = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+        const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'real-ble-iot-controller.html';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        showToast('Downloaded real-ble-iot-controller.html', 'success');
+      } catch (err) {
+        showToast('Download failed: ' + err.message, 'error');
+      }
+    }
+  </script>
+</body>
+</html>
